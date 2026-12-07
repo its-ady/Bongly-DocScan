@@ -168,9 +168,12 @@ export async function rotateImage90(src: string): Promise<string> {
 }
 
 /**
- * Auto-enhance a dull / blurry photo: boosts contrast, brightness and
- * saturation for a crisper, clearer look. Dimensions are unchanged, so an
- * existing crop stays valid.
+ * Color-only document enhancement:
+ * 1. Soft auto-levels stretch (2nd-98th percentile per channel) to remove dull
+ *    indoor/yellow lighting cast while keeping official card colors natural.
+ * 2. Mild contrast & vibrance boost so photos and text pop cleanly.
+ * 3. Lightweight 3x3 unsharp mask to keep fine text, numbers, and QR codes crisp.
+ * Uses pure ImageData math so it works identically on every browser and WebView.
  */
 export async function enhanceImage(src: string): Promise<string> {
   const img = await loadImage(src)
@@ -179,11 +182,119 @@ export async function enhanceImage(src: string): Promise<string> {
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
-  const ctx = canvas.getContext('2d')!
-  // CSS-style filters give a good, cheap clean-up effect for ID photos.
-  ctx.filter = 'contrast(1.25) brightness(1.08) saturate(1.15)'
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0)
-  return canvas.toDataURL('image/jpeg', 1.0)
+
+  const imageData = ctx.getImageData(0, 0, w, h)
+  const d = imageData.data
+  const totalPixels = w * h
+
+  // Step 1: Build per-channel histograms (sampled on large images for speed).
+  const histR = new Uint32Array(256)
+  const histG = new Uint32Array(256)
+  const histB = new Uint32Array(256)
+  const sampleStep = totalPixels > 600_000 ? 2 : 1
+  let sampled = 0
+  for (let p = 0; p < totalPixels; p += sampleStep) {
+    const i = p * 4
+    histR[d[i]]++
+    histG[d[i + 1]]++
+    histB[d[i + 2]]++
+    sampled++
+  }
+
+  const percentile = (hist: Uint32Array, frac: number): number => {
+    const target = sampled * frac
+    let acc = 0
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v]
+      if (acc >= target) return v
+    }
+    return 255
+  }
+
+  // Blend 65% toward full stretch so shadows/highlights stay natural and never clip hard.
+  const makeLut = (low: number, high: number): Uint8Array => {
+    const lut = new Uint8Array(256)
+    const span = Math.max(24, high - low)
+    const strength = 0.65
+    for (let v = 0; v < 256; v++) {
+      const stretched = ((v - low) * 255) / span
+      const blended = v * (1 - strength) + stretched * strength
+      lut[v] = blended < 0 ? 0 : blended > 255 ? 255 : Math.round(blended)
+    }
+    return lut
+  }
+
+  const lutR = makeLut(percentile(histR, 0.015), percentile(histR, 0.985))
+  const lutG = makeLut(percentile(histG, 0.015), percentile(histG, 0.985))
+  const lutB = makeLut(percentile(histB, 0.015), percentile(histB, 0.985))
+
+  const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v)
+  const contrast = 1.12
+  const saturation = 1.12
+
+  // Step 2: Apply color balance + subtle contrast/vibrance.
+  const balanced = new Uint8ClampedArray(d.length)
+  for (let i = 0; i < d.length; i += 4) {
+    let r = (lutR[d[i]] - 128) * contrast + 128
+    let g = (lutG[d[i + 1]] - 128) * contrast + 128
+    let b = (lutB[d[i + 2]] - 128) * contrast + 128
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b
+    r = lum + (r - lum) * saturation
+    g = lum + (g - lum) * saturation
+    b = lum + (b - lum) * saturation
+    balanced[i] = clamp(r)
+    balanced[i + 1] = clamp(g)
+    balanced[i + 2] = clamp(b)
+    balanced[i + 3] = 255
+  }
+
+  // Step 3: Gentle 3x3 unsharp mask to sharpen fine printed text & edges.
+  const sharpenAmount = 0.42
+  const rowStride = w * 4
+  for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * rowStride
+    for (let x = 1; x < w - 1; x++) {
+      const idx = rowOff + x * 4
+      for (let c = 0; c < 3; c++) {
+        const center = balanced[idx + c]
+        const avg =
+          (balanced[idx - rowStride + c] +
+            balanced[idx + rowStride + c] +
+            balanced[idx - 4 + c] +
+            balanced[idx + 4 + c]) *
+          0.25
+        const detail = center - avg
+        // Threshold tiny noise so flat skin/paper areas stay clean & compress smaller.
+        d[idx + c] =
+          Math.abs(detail) > 2.5
+            ? clamp(Math.round(center + detail * sharpenAmount))
+            : center
+      }
+      d[idx + 3] = 255
+    }
+  }
+  // Copy 1px border unchanged from balanced buffer.
+  for (let x = 0; x < w; x++) {
+    const top = x * 4
+    const bot = (h - 1) * rowStride + x * 4
+    for (let c = 0; c < 4; c++) {
+      d[top + c] = balanced[top + c]
+      d[bot + c] = balanced[bot + c]
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const left = y * rowStride
+    const right = y * rowStride + (w - 1) * 4
+    for (let c = 0; c < 4; c++) {
+      d[left + c] = balanced[left + c]
+      d[right + c] = balanced[right + c]
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0)
+  return canvas.toDataURL('image/jpeg', 0.96)
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +427,13 @@ export async function warpPerspective(
   const odata = octx.createImageData(outW, outH)
   const op = odata.data
 
+  const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const CHUNK_ROWS = 64
+
   for (let v = 0; v < outH; v++) {
+    if (v > 0 && v % CHUNK_ROWS === 0) {
+      await yieldToMain()
+    }
     for (let u = 0; u < outW; u++) {
       const denom = H[6] * u + H[7] * v + H[8]
       const fx = (H[0] * u + H[1] * v + H[2]) / denom
@@ -392,20 +509,54 @@ export async function compressImage(
   mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg',
   preserveDimensions = false,
 ): Promise<string> {
-  const img = await loadImage(src)
-  const render = (scale: number, quality: number): string => {
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
-    const ctx = canvas.getContext('2d')!
-    ctx.imageSmoothingQuality = 'high'
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL(mimeType, mimeType === 'image/png' ? undefined : quality)
+  // Keep original untouched when no size ceiling is requested and format matches.
+  if (maxKB === null && src.startsWith(`data:${mimeType};`)) {
+    return src
   }
 
-  const original = render(1, 1)
+  const img = await loadImage(src)
+
+  // Progressive 2-step downscaling keeps fine text & facial details much sharper
+  // than single-pass canvas shrinking when targeting small KB limits.
+  const drawScaled = (targetW: number, targetH: number): HTMLCanvasElement => {
+    let currCanvas: HTMLCanvasElement | HTMLImageElement = img
+    let currW = img.naturalWidth
+    let currH = img.naturalHeight
+
+    while (currW * 0.55 > targetW && currH * 0.55 > targetH) {
+      const nextW = Math.max(targetW, Math.round(currW * 0.55))
+      const nextH = Math.max(targetH, Math.round(currH * 0.55))
+      const step = document.createElement('canvas')
+      step.width = nextW
+      step.height = nextH
+      const sctx = step.getContext('2d')!
+      sctx.imageSmoothingEnabled = true
+      sctx.imageSmoothingQuality = 'high'
+      sctx.drawImage(currCanvas, 0, 0, nextW, nextH)
+      currCanvas = step
+      currW = nextW
+      currH = nextH
+    }
+
+    const out = document.createElement('canvas')
+    out.width = targetW
+    out.height = targetH
+    const ctx = out.getContext('2d')!
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    if (mimeType === 'image/jpeg') {
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, targetW, targetH)
+    }
+    ctx.drawImage(currCanvas, 0, 0, targetW, targetH)
+    return out
+  }
+
+  const encodeCanvas = (canvas: HTMLCanvasElement, quality: number): string =>
+    canvas.toDataURL(mimeType, mimeType === 'image/png' ? undefined : quality)
+
+  const initialCanvas = drawScaled(img.naturalWidth, img.naturalHeight)
+  const original = encodeCanvas(initialCanvas, 0.94)
   if (maxKB === null) return original
 
   const maxBytes = Math.max(1, Math.floor(maxKB * 1000) - 2000)
@@ -416,29 +567,66 @@ export async function compressImage(
     throw new Error(`Unable to compress PNG below ${maxKB - 2} KB.`)
   }
 
-  let scale = 1
-  let smallest = original
   let smallestBytes = originalBytes
-  while (true) {
-    // Preserve dimensions for Image Tools presets; PDF images may scale after
-    // the JPEG quality floor is reached because PDF layout controls mm size.
-    const qualitySteps = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.45]
-    for (const quality of qualitySteps) {
-      const candidate = render(scale, quality)
+
+  // Binary search finds the MAXIMUM JPEG quality that fits right under maxBytes,
+  // preserving dramatically more clarity than coarse linear quality steps.
+  const searchQuality = (
+    canvas: HTMLCanvasElement,
+    minQ: number,
+    maxQ: number,
+  ): string | null => {
+    const lowCandidate = encodeCanvas(canvas, minQ)
+    const lowBytes = dataUrlBytes(lowCandidate)
+    if (lowBytes < smallestBytes) smallestBytes = lowBytes
+    if (lowBytes > maxBytes) return null
+
+    let lo = minQ
+    let hi = maxQ
+    let best = lowCandidate
+    for (let i = 0; i < 6; i++) {
+      const mid = (lo + hi) / 2
+      const candidate = encodeCanvas(canvas, mid)
       const bytes = dataUrlBytes(candidate)
-      if (bytes < smallestBytes) {
-        smallest = candidate
-        smallestBytes = bytes
+      if (bytes < smallestBytes) smallestBytes = bytes
+      if (bytes <= maxBytes) {
+        best = candidate
+        lo = mid
+      } else {
+        hi = mid
       }
-      if (bytes <= maxBytes) return candidate
     }
-    if (preserveDimensions) break
-    scale *= 0.9
-    if (scale < 0.01) break
+    return best
+  }
+
+  // If fixed pixel dimensions are required (Image Tools presets), search full quality range.
+  if (preserveDimensions) {
+    const hit = searchQuality(initialCanvas, 0.35, 0.94)
+    if (hit) return hit
+  } else {
+    // For documents & PDFs, keep JPEG quality >= 0.62 before stepping resolution down.
+    // Slightly smaller sharp pixels at q=0.72 look far clearer than blocky q=0.40 full-res!
+    let scale = 1
+    while (scale >= 0.15) {
+      const w = Math.max(1, Math.round(img.naturalWidth * scale))
+      const h = Math.max(1, Math.round(img.naturalHeight * scale))
+      const canvas = scale === 1 ? initialCanvas : drawScaled(w, h)
+      const hit = searchQuality(canvas, 0.62, 0.93)
+      if (hit) return hit
+      scale *= 0.85
+    }
+    // Last-resort pass for ultra-tight budgets (e.g. many photos in Under 50 KB)
+    while (scale >= 0.05) {
+      const w = Math.max(1, Math.round(img.naturalWidth * scale))
+      const h = Math.max(1, Math.round(img.naturalHeight * scale))
+      const canvas = drawScaled(w, h)
+      const hit = searchQuality(canvas, 0.45, 0.72)
+      if (hit) return hit
+      scale *= 0.82
+    }
   }
 
   throw new Error(
     `Unable to compress image below ${maxKB - 2} KB${preserveDimensions ? ' without changing its pixel dimensions' : ''} (smallest result was ${(smallestBytes / 1000).toFixed(1)} KB).`,
   )
-
 }

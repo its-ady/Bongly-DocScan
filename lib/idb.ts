@@ -6,22 +6,61 @@ const DB_NAME = 'bongly-docscan'
 const STORE = 'kv'
 const DB_VERSION = 1
 
+let dbPromise: Promise<IDBDatabase> | null = null
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise
+
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null
       reject(new Error('IndexedDB not available'))
       return
     }
-    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      fn()
+    }
+    const fail = (err: unknown) => {
+      dbPromise = null
+      finish(() => reject(err))
+    }
+    const timer = setTimeout(() => {
+      fail(new Error('IndexedDB open timed out'))
+    }, 1500)
+
+    let req: IDBOpenDBRequest
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION)
+    } catch (err) {
+      fail(err)
+      return
+    }
     req.onupgradeneeded = () => {
       const db = req.result
       if (!db.objectStoreNames.contains(STORE)) {
         db.createObjectStore(STORE)
       }
     }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      db.onclose = () => {
+        dbPromise = null
+      }
+      db.onversionchange = () => {
+        db.close()
+        dbPromise = null
+      }
+      finish(() => resolve(db))
+    }
+    req.onerror = () => fail(req.error)
+    req.onblocked = () => fail(new Error('IndexedDB blocked'))
   })
+
+  return dbPromise
 }
 
 export async function idbGet<T>(key: string): Promise<T | null> {
@@ -38,7 +77,12 @@ export async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
-export async function idbSet<T>(key: string, value: T): Promise<void> {
+export interface IdbWriteResult {
+  ok: boolean
+  quotaExceeded?: boolean
+}
+
+export async function idbSet<T>(key: string, value: T): Promise<IdbWriteResult> {
   try {
     const db = await openDb()
     await new Promise<void>((resolve, reject) => {
@@ -46,9 +90,12 @@ export async function idbSet<T>(key: string, value: T): Promise<void> {
       tx.objectStore(STORE).put(value, key)
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
+      tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'))
     })
-  } catch {
-    // ignore persistence failures
+    return { ok: true }
+  } catch (err) {
+    const name = (err as DOMException | undefined)?.name
+    return { ok: false, quotaExceeded: name === 'QuotaExceededError' }
   }
 }
 

@@ -1,5 +1,5 @@
-const CACHE = 'bongly-docscan-v4'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/logo.png']
+const CACHE = 'bongly-docscan-v5'
+const APP_SHELL = ['/', '/manifest.webmanifest', '/logo.png', '/icon-192.png', '/icon-512.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -57,12 +57,21 @@ self.addEventListener('fetch', (event) => {
 
   if (isStaticAsset(url)) {
     event.respondWith(
-      caches.match(request).then((cached) =>
-        cached ||
-        fetch(request)
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
           .then((response) => cacheResponse(request, response))
-          .catch(() => caches.match('/logo.png')),
-      ),
+          .catch(() => {
+            if (cached) return cached
+            if (request.destination === 'image') {
+              return caches.match('/logo.png')
+            }
+            return new Response('Offline', {
+              status: 503,
+              statusText: 'Service Unavailable',
+            })
+          })
+        return cached || networkFetch
+      }),
     )
     return
   }
@@ -73,7 +82,11 @@ self.addEventListener('fetch', (event) => {
         .then((response) => cacheResponse(request, response))
         .catch(async () => {
           const cached = await caches.match(request)
-          return cached || caches.match('/')
+          return (
+            cached ||
+            (await caches.match('/')) ||
+            new Response('Offline', { status: 503, statusText: 'Service Unavailable' })
+          )
         }),
     )
     return
@@ -82,6 +95,12 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => cacheResponse(request, response))
-      .catch(() => caches.match(request)),
+      .catch(async () => {
+        const cached = await caches.match(request)
+        return (
+          cached ||
+          new Response('Offline', { status: 503, statusText: 'Service Unavailable' })
+        )
+      }),
   )
 })

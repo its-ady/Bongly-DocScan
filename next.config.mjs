@@ -1,8 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  allowedDevOrigins: ['**.run.app', 'localhost', '127.0.0.1'],
   images: {
     unoptimized: true,
   },

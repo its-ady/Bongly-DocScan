@@ -6,6 +6,31 @@ export function ServiceWorkerRegister() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     if (!('serviceWorker' in navigator)) return
+
+    // Never run the offline service worker in development — it caches dev chunks
+    // and can leave preview iframes stuck on a blank page after rebuilds.
+    if (process.env.NODE_ENV !== 'production') {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) =>
+          Promise.all(registrations.map((reg) => reg.unregister())),
+        )
+        .catch(() => {})
+      if ('caches' in window) {
+        void caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((key) => key.startsWith('bongly-docscan-'))
+                .map((key) => caches.delete(key)),
+            ),
+          )
+          .catch(() => {})
+      }
+      return
+    }
+
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') return
 
     const register = async () => {

@@ -66,9 +66,9 @@ export const DOC_CONFIGS: DocConfig[] = [
   },
   {
     id: 'image-tools',
-    name: 'Image Tools',
+    name: 'Passport Photo',
     sides: ['front'],
-    description: 'Resize, crop, and save as JPG or PNG',
+    description: 'Crop, resize & print Passport Photo Sheet (A4 / 4×6)',
   },
 ]
 
