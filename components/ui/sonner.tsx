@@ -7,12 +7,14 @@ import {
   TriangleAlertIcon,
   OctagonXIcon,
   Loader2Icon,
+  XIcon,
 } from 'lucide-react'
 
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme="light"
+      closeButton
       className="toaster group"
       icons={{
         success: <CircleCheckIcon className="size-4" />,
@@ -20,6 +22,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
         warning: <TriangleAlertIcon className="size-4" />,
         error: <OctagonXIcon className="size-4" />,
         loading: <Loader2Icon className="size-4 animate-spin" />,
+        close: <XIcon className="size-3.5" />,
       }}
       style={
         {

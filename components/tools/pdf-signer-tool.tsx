@@ -39,7 +39,7 @@ import {
   isPasswordPdfError,
   openPdf,
 } from '@/lib/pdfjs'
-import { printPdfBlob, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import {
   baseName,
   drawToCanvas,
@@ -446,10 +446,10 @@ export function PdfSignerTool({
   useEffect(() => {
     if (!initialPdf || loadedInitialRef.current === initialPdf) return
     let cancelled = false
-    loadedInitialRef.current = initialPdf
     void (async () => {
       await Promise.resolve()
       if (cancelled) return
+      loadedInitialRef.current = initialPdf
       await openSelectedPdf(initialPdf)
     })()
     return () => {
@@ -791,12 +791,12 @@ export function PdfSignerTool({
     const copy = new Uint8Array(saved.byteLength)
     copy.set(saved)
     const blob = new Blob([copy], { type: 'application/pdf' })
-    const filename = prefixedToolFilename(
-      customerName,
-      baseName(file.name, 'document'),
-      'signed',
-      'pdf',
-    )
+    const rawBase = baseName(file.name, 'document')
+    const safeCust = customerName?.trim() ? safeFileName(customerName) : ''
+    const filename =
+      safeCust && rawBase.toLowerCase().startsWith(`${safeCust.toLowerCase()}_`)
+        ? `${rawBase}_signed.pdf`
+        : prefixedToolFilename(customerName, rawBase, 'signed', 'pdf')
     return { blob, filename }
   }
 
@@ -1247,6 +1247,7 @@ export function PdfSignerTool({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={!pageSize.width}
                     onClick={() => placeSignatureOnPages(false)}
                     className="h-9 flex-1 rounded-full border-[#091DBD] bg-white font-semibold text-[#091DBD] hover:bg-[#091DBD] hover:text-white"
                   >
@@ -1258,6 +1259,7 @@ export function PdfSignerTool({
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={!pageSize.width}
                       onClick={() => placeSignatureOnPages(true)}
                       className="h-9 rounded-full px-3 text-xs font-semibold"
                       title="Place on all pages"
@@ -1269,16 +1271,33 @@ export function PdfSignerTool({
                 </div>
 
                 {/* 1-tap Self Attested + Signature Combo */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => placeSignWithSelfAttested(false)}
-                  className="h-9 w-full rounded-full border-[#029E76]/45 bg-[#029E76]/10 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
-                >
-                  <Stamp className="h-3.5 w-3.5" />
-                  Sign + Self Attested (1-Tap)
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!pageSize.width}
+                    onClick={() => placeSignWithSelfAttested(false)}
+                    className="h-9 flex-1 rounded-full border-[#029E76]/45 bg-[#029E76]/10 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
+                  >
+                    <Stamp className="h-3.5 w-3.5" />
+                    Sign + Self Attested (1-Tap)
+                  </Button>
+                  {pdf.numPages > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!pageSize.width}
+                      onClick={() => placeSignWithSelfAttested(true)}
+                      className="h-9 rounded-full border-[#029E76]/45 bg-[#029E76]/10 px-3 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
+                      title="Place Sign + Self Attested on all pages"
+                    >
+                      <CopyPlus className="h-3.5 w-3.5" />
+                      All
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </div>
