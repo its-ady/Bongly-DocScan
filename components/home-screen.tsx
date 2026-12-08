@@ -73,7 +73,7 @@ export function HomeScreen({
               width={40}
               height={40}
               priority
-              className="h-9 w-9 rounded-xl shadow-xs"
+              className="h-9 w-9 rounded-xl border border-[#e0e4f8] bg-white object-contain shadow-xs"
             />
             <span className="text-base font-bold tracking-tight sm:text-lg">
               <span className="text-[#091DBD]">Bongly</span>{' '}
