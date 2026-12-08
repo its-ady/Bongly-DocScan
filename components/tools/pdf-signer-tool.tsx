@@ -33,6 +33,7 @@ import {
   prefixedToolFilename,
 } from '@/components/tools/tool-shared'
 import { formatBytes } from '@/lib/i18n'
+import { compressPdf } from '@/lib/pdf-compress'
 import {
   closePdf,
   friendlyPdfError,
@@ -40,6 +41,13 @@ import {
   openPdf,
 } from '@/lib/pdfjs'
 import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { useSession } from '@/lib/session-store'
+import {
+  EXPORT_SIZE_OPTIONS,
+  exportByteLimit,
+  maxKBForExportSize,
+  type ExportSize,
+} from '@/lib/types'
 import {
   baseName,
   drawToCanvas,
@@ -56,6 +64,7 @@ const SAVED_SIG_KEY = 'bongly_saved_signature_v1'
 
 type InkColor = 'black' | 'blue' | 'navy'
 type StrokeWidth = 'thin' | 'medium' | 'bold'
+type StampStyle = 'boxed' | 'plain'
 
 const INK_HEX: Record<InkColor, string> = {
   black: '#141413',
@@ -132,24 +141,13 @@ function createStampAsset(
     if (!ctx) return null
 
     if (bordered) {
-      const r = 8 * scale
-      const inset = borderW
-      const w = canvas.width - inset * 2
-      const h = canvas.height - inset * 2
+      const inset = borderW / 2
+      const w = canvas.width - borderW
+      const h = canvas.height - borderW
       ctx.strokeStyle = colorHex
       ctx.lineWidth = borderW
-      ctx.beginPath()
-      ctx.moveTo(inset + r, inset)
-      ctx.lineTo(inset + w - r, inset)
-      ctx.quadraticCurveTo(inset + w, inset, inset + w, inset + r)
-      ctx.lineTo(inset + w, inset + h - r)
-      ctx.quadraticCurveTo(inset + w, inset + h, inset + w - r, inset + h)
-      ctx.lineTo(inset + r, inset + h)
-      ctx.quadraticCurveTo(inset, inset + h, inset, inset + h - r)
-      ctx.lineTo(inset, inset + r)
-      ctx.quadraticCurveTo(inset, inset, inset + r, inset)
-      ctx.closePath()
-      ctx.stroke()
+      ctx.lineJoin = 'miter'
+      ctx.strokeRect(inset, inset, w, h)
     }
 
     ctx.fillStyle = colorHex
@@ -287,6 +285,7 @@ export function PdfSignerTool({
   initialPdf?: File
 }) {
   const [file, setFile] = useState<File | null>(null)
+  const { exportSize, setExportSize } = useSession()
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState({ width: 0, height: 0 })
@@ -308,6 +307,7 @@ export function PdfSignerTool({
   const [strokeWidth, setStrokeWidth] = useState<StrokeWidth>('medium')
   const [penStyleOpen, setPenStyleOpen] = useState(false)
   const [stampsOpen, setStampsOpen] = useState(false)
+  const [stampStyle, setStampStyle] = useState<StampStyle>('boxed')
   const [dateStampText, setDateStampText] = useState<string>(() => formatTodayDDMMYYYY())
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -592,7 +592,7 @@ export function PdfSignerTool({
   // 1-tap combo: places "SELF ATTESTED" neatly above the signature on the page(s)
   const placeSignWithSelfAttested = (allPages: boolean) => {
     if (!signatureAsset || !pageSize.width || !pdf) return
-    const stampAsset = createStampAsset('SELF ATTESTED', INK_HEX[inkColor], true)
+    const stampAsset = createStampAsset('SELF ATTESTED', INK_HEX[inkColor], stampStyle === 'boxed')
     if (!stampAsset) return
 
     let sigW = Math.min(185, pageSize.width * 0.34)
@@ -652,7 +652,7 @@ export function PdfSignerTool({
   }
 
   const placeSelfAttested = (allPages: boolean) => {
-    const asset = createStampAsset('SELF ATTESTED', INK_HEX[inkColor], true)
+    const asset = createStampAsset('SELF ATTESTED', INK_HEX[inkColor], stampStyle === 'boxed')
     if (!asset) return
     placeAssetOnPages(asset, allPages, {
       yRatio: 0.7,
@@ -663,11 +663,11 @@ export function PdfSignerTool({
 
   const placeDateStamp = (allPages: boolean) => {
     const text = dateStampText.trim() || formatTodayDDMMYYYY()
-    const asset = createStampAsset(text, INK_HEX[inkColor], false)
+    const asset = createStampAsset(text, INK_HEX[inkColor], stampStyle === 'boxed')
     if (!asset) return
     placeAssetOnPages(asset, allPages, {
       yRatio: 0.85,
-      maxW: 140,
+      maxW: 145,
       toastLabel: 'Date stamp placed',
     })
   }
@@ -790,7 +790,24 @@ export function PdfSignerTool({
     const saved = await output.save({ useObjectStreams: true })
     const copy = new Uint8Array(saved.byteLength)
     copy.set(saved)
-    const blob = new Blob([copy], { type: 'application/pdf' })
+    let blob: Blob = new Blob([copy], { type: 'application/pdf' })
+
+    // Strictly enforce Settings exportSize limit (always at least 2 KB below selected limit).
+    const maxKB = maxKBForExportSize(exportSize)
+    const ceiling = exportByteLimit(exportSize)
+    if (maxKB !== null && ceiling !== null && blob.size > ceiling) {
+      const compressed = await compressPdf(await blob.arrayBuffer(), {
+        targetBytes: maxKB * 1024,
+        keepText: false,
+      })
+      blob = compressed.blob
+      if (blob.size > ceiling) {
+        throw new Error(
+          `Unable to keep signed PDF below ${Math.max(1, maxKB - 2)} KB. Try a larger size limit.`,
+        )
+      }
+    }
+
     const rawBase = safeFileName(baseName(file.name, 'Doc'), 'Doc', 24)
     const safeCust = customerName?.trim() ? safeFileName(customerName, '', 18) : ''
     const filename =
@@ -1022,7 +1039,7 @@ export function PdfSignerTool({
                       zIndex: isSel ? 30 : 10,
                     }}
                     className={cn(
-                      'absolute cursor-move touch-none select-none rounded-sm transition-shadow',
+                      'absolute cursor-move touch-none select-none rounded-none transition-shadow',
                       isSel
                         ? 'bg-[#091DBD]/5 ring-2 ring-[#091DBD]'
                         : 'hover:ring-1 hover:ring-[#091DBD]/60',
@@ -1313,7 +1330,7 @@ export function PdfSignerTool({
                 <Stamp className="h-4 w-4 shrink-0 text-[#091DBD]" />
                 <span className="text-sm font-bold text-[#141413]">Quick Stamps</span>
                 <span className="truncate rounded-full bg-[#f4f5fb] px-2 py-0.5 text-[10px] font-semibold text-[#5a5a6a]">
-                  Self Attested · Date
+                  {stampStyle === 'boxed' ? 'Boxed' : 'Plain'} · Date
                 </span>
               </div>
               <ChevronDown
@@ -1326,6 +1343,47 @@ export function PdfSignerTool({
 
             {stampsOpen && (
               <div className="flex flex-col gap-3 border-t border-[#e8eaf6] p-4">
+                {/* Stamp Style Switcher: Boxed (sharp square corners) vs Plain (borderless) */}
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f4f5fb]/80 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-[#5a5a6a]">Style</span>
+                    <span
+                      style={{
+                        color: INK_HEX[inkColor],
+                        borderColor: stampStyle === 'boxed' ? INK_HEX[inkColor] : 'transparent',
+                      }}
+                      className={cn(
+                        'inline-block px-1.5 py-0.5 text-[9px] font-bold tracking-wide',
+                        stampStyle === 'boxed' ? 'border-[1.5px] bg-white' : '',
+                      )}
+                    >
+                      SELF ATTESTED
+                    </span>
+                  </div>
+                  <div className="flex rounded-full bg-white p-0.5 shadow-2xs">
+                    {(
+                      [
+                        { id: 'boxed', label: 'Boxed' },
+                        { id: 'plain', label: 'Plain' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStampStyle(opt.id)}
+                        className={cn(
+                          'h-6 rounded-full px-2.5 text-[11px] font-semibold transition-colors',
+                          stampStyle === opt.id
+                            ? 'bg-[#091DBD] text-white'
+                            : 'text-[#5a5a6a] hover:text-[#141413]',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Self Attested 1-tap stamp */}
                 <div className="flex gap-2">
                   <Button
@@ -1406,6 +1464,29 @@ export function PdfSignerTool({
                 <Trash2 className="h-3.5 w-3.5" />
                 Clear All
               </Button>
+            </div>
+
+            {/* Synced Export Size Limit Selector */}
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f4f5fb] px-3 py-2">
+              <label
+                htmlFor="signer-export-size"
+                className="text-xs font-semibold text-[#5a5a6a]"
+              >
+                Max size
+              </label>
+              <select
+                id="signer-export-size"
+                value={exportSize}
+                onChange={(e) => setExportSize(e.target.value as ExportSize)}
+                disabled={exporting}
+                className="h-8 rounded-full border border-[#e0e4f8] bg-white px-3 text-xs font-semibold text-[#141413] outline-none focus:border-[#091DBD]"
+              >
+                {EXPORT_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {error && <ToolErrorBanner message={error} />}

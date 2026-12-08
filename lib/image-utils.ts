@@ -1,4 +1,5 @@
 // Client-side image utilities: cropping and compression to a target file size.
+import { safeByteCeiling } from '@/lib/types'
 
 export interface CropRect {
   x: number
@@ -559,7 +560,7 @@ export async function compressImage(
   const original = encodeCanvas(initialCanvas, 0.94)
   if (maxKB === null) return original
 
-  const maxBytes = Math.max(1, Math.floor(maxKB * 1000) - 2000)
+  const maxBytes = safeByteCeiling(maxKB * 1024)
   const originalBytes = dataUrlBytes(original)
   if (originalBytes <= maxBytes) return original
 

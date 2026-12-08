@@ -1,17 +1,62 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useCallback, useState } from 'react'
 import { Toaster } from '@/components/ui/sonner'
 import { SessionProvider, useSession } from '@/lib/session-store'
 import { useBackButton } from '@/lib/use-back-button'
 import type { DocId } from '@/lib/types'
 import { HomeScreen } from '@/components/home-screen'
-import { DashboardScreen } from '@/components/dashboard-screen'
-import { SettingsScreen } from '@/components/settings-screen'
-import { Scanner } from '@/components/scanner'
 import { OfflineIndicator } from '@/components/offline-indicator'
-import { ToolsWorkspace } from '@/components/tools/tools-workspace'
 import type { ToolId } from '@/components/tools/tool-shared'
+
+function ScreenSkeleton() {
+  return (
+    <main className="flex min-h-[100dvh] flex-col bg-[#f4f5fb]/60 px-4 py-6">
+      <div className="mx-auto w-full max-w-5xl animate-pulse space-y-5">
+        <div className="h-12 w-full rounded-2xl bg-white" />
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
+          <div className="h-36 rounded-2xl bg-white" />
+          <div className="h-36 rounded-2xl bg-white" />
+          <div className="h-36 rounded-2xl bg-white" />
+          <div className="h-36 rounded-2xl bg-white" />
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function ScannerSkeleton() {
+  return (
+    <main className="fixed inset-0 z-50 flex flex-col bg-[#0e1018] p-5">
+      <div className="mx-auto flex w-full max-w-md flex-1 animate-pulse flex-col justify-between">
+        <div className="h-10 w-full rounded-full bg-white/10" />
+        <div className="h-64 w-full rounded-2xl bg-white/10" />
+        <div className="h-12 w-full rounded-full bg-white/10" />
+      </div>
+    </main>
+  )
+}
+
+const DashboardScreen = dynamic(
+  () => import('@/components/dashboard-screen').then((m) => m.DashboardScreen),
+  { loading: () => <ScreenSkeleton /> },
+)
+
+const SettingsScreen = dynamic(
+  () => import('@/components/settings-screen').then((m) => m.SettingsScreen),
+  { loading: () => <ScreenSkeleton /> },
+)
+
+const Scanner = dynamic(
+  () => import('@/components/scanner').then((m) => m.Scanner),
+  { loading: () => <ScannerSkeleton /> },
+)
+
+const ToolsWorkspace = dynamic(
+  () => import('@/components/tools/tools-workspace').then((m) => m.ToolsWorkspace),
+  { loading: () => <ScreenSkeleton /> },
+)
 
 type View =
   | { name: 'dashboard' }
@@ -103,7 +148,7 @@ function Shell() {
             <div className="h-6 w-40 rounded-full bg-muted" />
             <div className="h-4 w-60 rounded-full bg-muted" />
           </div>
-          <div className="mt-2 h-12 w-full rounded-xl bg-muted" />
+          <div className="mt-2 h-12 w-full rounded-full bg-muted" />
           <div className="h-12 w-full rounded-full bg-muted" />
         </div>
       </main>

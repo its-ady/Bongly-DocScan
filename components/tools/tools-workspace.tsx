@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { ArrowLeft, User } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -7,12 +8,38 @@ import {
   getToolMeta,
   type ToolId,
 } from '@/components/tools/tool-shared'
-import { ImageResizerTool } from '@/components/tools/image-resizer-tool'
-import { PdfResizerTool } from '@/components/tools/pdf-resizer-tool'
-import { ImageToPdfTool } from '@/components/tools/image-to-pdf-tool'
-import { PdfSignerTool } from '@/components/tools/pdf-signer-tool'
 import { useSession } from '@/lib/session-store'
 import { cn } from '@/lib/utils'
+
+function ToolSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-5xl animate-pulse space-y-4">
+      <div className="h-44 w-full rounded-2xl bg-white" />
+      <div className="h-28 w-full rounded-2xl bg-white" />
+      <div className="h-12 w-full rounded-full bg-white" />
+    </div>
+  )
+}
+
+const ImageResizerTool = dynamic(
+  () => import('@/components/tools/image-resizer-tool').then((m) => m.ImageResizerTool),
+  { loading: () => <ToolSkeleton /> },
+)
+
+const PdfResizerTool = dynamic(
+  () => import('@/components/tools/pdf-resizer-tool').then((m) => m.PdfResizerTool),
+  { loading: () => <ToolSkeleton /> },
+)
+
+const ImageToPdfTool = dynamic(
+  () => import('@/components/tools/image-to-pdf-tool').then((m) => m.ImageToPdfTool),
+  { loading: () => <ToolSkeleton /> },
+)
+
+const PdfSignerTool = dynamic(
+  () => import('@/components/tools/pdf-signer-tool').then((m) => m.PdfSignerTool),
+  { loading: () => <ToolSkeleton /> },
+)
 
 interface ToolsWorkspaceProps {
   activeTool: ToolId

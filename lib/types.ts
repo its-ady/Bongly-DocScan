@@ -88,10 +88,19 @@ export function maxKBForExportSize(size: ExportSize): number | null {
   return EXPORT_SIZE_OPTIONS.find((option) => option.value === size)?.maxKB ?? null
 }
 
-/** The export ceiling leaves a 2 KB safety margin below the selected setting. */
+/**
+ * Universal hard byte ceiling: always at least 2 KB (2,048 bytes) below BOTH
+ * decimal KB (1000-byte) and binary KiB (1024-byte) limits so portals never reject a file.
+ */
+export function safeByteCeiling(targetBytes: number): number {
+  const decimalTarget = Math.floor((targetBytes / 1024) * 1000)
+  return Math.max(2048, Math.min(targetBytes - 2048, decimalTarget - 2048))
+}
+
+/** The export ceiling always leaves at least a 2 KB safety margin below the selected setting. */
 export function exportByteLimit(size: ExportSize): number | null {
   const maxKB = maxKBForExportSize(size)
-  return maxKB === null ? null : Math.max(1, maxKB * 1000 - 2000)
+  return maxKB === null ? null : safeByteCeiling(maxKB * 1024)
 }
 
 export function getDocConfig(id: DocId): DocConfig {

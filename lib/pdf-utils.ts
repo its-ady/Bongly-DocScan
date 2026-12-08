@@ -1,5 +1,6 @@
 import { PDFDocument, rgb } from 'pdf-lib'
 import { compressImage, cropImage, dataUrlToBlob, getImageDimensions } from '@/lib/image-utils'
+import { compressPdf } from '@/lib/pdf-compress'
 import {
   DOC_CONFIGS,
   getDocConfig,
@@ -36,14 +37,10 @@ function maxKBFor(size: ExportSize): number | null {
   return maxKBForExportSize(size)
 }
 
-function imageDims(src: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
-    img.onerror = reject
-    img.src = src
-  })
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(buffer).set(bytes)
+  return buffer
 }
 
 function isPortrait(img: PdfImage): boolean {
@@ -147,7 +144,7 @@ export async function buildDocPdf(
       const raw = data[side]
       if (!raw) continue
       const processed = await compressImage(raw, perImageKB, 'image/jpeg')
-      const { w, h } = await imageDims(processed)
+      const { width: w, height: h } = await getImageDimensions(processed)
       images.push({ src: processed, w, h })
     }
 
@@ -185,6 +182,11 @@ export async function buildDocPdf(
   }
 
   if (bytes.byteLength > maxBytes) {
+    const fallback = await compressPdf(toArrayBuffer(bytes), {
+      targetBytes: maxKB * 1024,
+      keepText: false,
+    })
+    if (fallback.blob.size <= maxBytes) return fallback.blob
     throw new Error(
       `Unable to create ${getDocConfig(id).name} PDF below ${Math.max(1, maxKB - 2)} KB.`,
     )
@@ -233,6 +235,11 @@ export async function buildOthersPdf(
   }
 
   if (bytes.byteLength > maxBytes) {
+    const fallback = await compressPdf(toArrayBuffer(bytes), {
+      targetBytes: maxKB * 1024,
+      keepText: false,
+    })
+    if (fallback.blob.size <= maxBytes) return fallback.blob
     throw new Error(
       `Unable to create Others Docs PDF below ${Math.max(1, maxKB - 2)} KB.`,
     )
@@ -895,6 +902,11 @@ export async function buildPassportSheetPdf(
   }
 
   if (bytes.byteLength > maxBytes) {
+    const fallback = await compressPdf(toArrayBuffer(bytes), {
+      targetBytes: maxKB * 1024,
+      keepText: false,
+    })
+    if (fallback.blob.size <= maxBytes) return fallback.blob
     throw new Error(
       `Unable to create Passport Sheet PDF below ${Math.max(1, maxKB - 2)} KB.`,
     )

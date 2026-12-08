@@ -31,6 +31,8 @@ import { ToolCropModal } from '@/components/tools/tool-crop-modal'
 import { formatBytes } from '@/lib/i18n'
 import { enhanceImage } from '@/lib/image-utils'
 import { safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { useSession } from '@/lib/session-store'
+import { maxKBForExportSize, safeByteCeiling } from '@/lib/types'
 import {
   baseName,
   compressImageToTarget,
@@ -115,9 +117,13 @@ function makeItemId() {
 }
 
 export function ImageResizerTool({ customerName }: { customerName?: string }) {
+  const { exportSize } = useSession()
   const [items, setItems] = useState<ImageItem[]>([])
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
-  const [targetBytes, setTargetBytes] = useState<number | null>(100 * 1024)
+  const [targetBytes, setTargetBytes] = useState<number | null>(() => {
+    const kb = maxKBForExportSize(exportSize)
+    return kb ? kb * 1024 : 100 * 1024
+  })
   const [exactW, setExactW] = useState('')
   const [exactH, setExactH] = useState('')
   const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover')
@@ -307,9 +313,10 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
         )
         const cleanOrigName = `${safeFileName(baseName(item.file.name, `Image_${idx + 1}`), `Image_${idx + 1}`, 22)}.${ext}`
 
-        // Keep untouched only if already under target, no color enhance, no exact pixel change, same format
+        // Keep untouched only if already >= 2 KB below target, no color enhance, no exact pixel change, same format
+        const strictCeiling = safeByteCeiling(targetBytes)
         if (
-          item.file.size <= targetBytes &&
+          item.file.size <= strictCeiling &&
           !autoColor &&
           !hasExactPixels &&
           item.file.type === format
@@ -364,7 +371,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           !autoColor &&
           !hasExactPixels &&
           output.blob.size >= item.file.size &&
-          item.file.size <= targetBytes
+          item.file.size <= strictCeiling
 
         const nextRes: CompressResult = useOrig
           ? {

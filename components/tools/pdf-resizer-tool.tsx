@@ -31,6 +31,8 @@ import {
 } from '@/lib/pdf-compress'
 import { friendlyPdfError, isAbortError } from '@/lib/pdfjs'
 import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { useSession } from '@/lib/session-store'
+import { maxKBForExportSize } from '@/lib/types'
 import { baseName } from '@/lib/tool-image-engine'
 import { cn } from '@/lib/utils'
 
@@ -39,8 +41,12 @@ function isPdfFile(file: File) {
 }
 
 export function PdfResizerTool({ customerName }: { customerName?: string }) {
+  const { exportSize } = useSession()
   const [file, setFile] = useState<File | null>(null)
-  const [targetBytes, setTargetBytes] = useState<number | null>(200 * 1024)
+  const [targetBytes, setTargetBytes] = useState<number | null>(() => {
+    const kb = maxKBForExportSize(exportSize)
+    return kb ? kb * 1024 : 200 * 1024
+  })
   const [keepText, setKeepText] = useState(false)
   const [compressing, setCompressing] = useState(false)
   const [progress, setProgress] = useState(0)

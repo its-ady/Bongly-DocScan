@@ -29,6 +29,7 @@ import {
   type PassportPaperSize,
   type PassportPhotoSpec,
 } from '@/lib/pdf-utils'
+import { useSession } from '@/lib/session-store'
 import { cn } from '@/lib/utils'
 
 interface PassportSheetEditorProps {
@@ -80,6 +81,7 @@ export function PassportSheetEditor({
   onRecrop,
   onBack,
 }: PassportSheetEditorProps) {
+  const { exportSize } = useSession()
   const matchedPreset = specId
     ? PASSPORT_PHOTO_SPECS.find((s) => s.id === specId) ?? null
     : null
@@ -187,7 +189,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM, exportSize },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       triggerDownload(blob, filename)
@@ -210,7 +212,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM, exportSize },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       const outcome = await printPdfBlob(blob, filename)
@@ -234,7 +236,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM, exportSize },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       const outcome = await shareFileBlob(blob, filename, `${customerName} Passport Sheet`)

@@ -1,4 +1,5 @@
 // Memory-safe client-side image loading, progressive scaling & exact KB/MB + pixel compression engine.
+import { safeByteCeiling } from '@/lib/types'
 
 export interface LoadedImage {
   source: CanvasImageSource
@@ -247,8 +248,8 @@ export async function compressImageToTarget(
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   }
 
-  // Reserve a tiny 1.5% safety margin so files strictly stay <= targetBytes on Govt portals.
-  const budget = Math.max(2048, Math.floor(targetBytes * 0.985))
+  // Always guarantee at least 2 KB below target in both decimal KB & binary KiB.
+  const budget = safeByteCeiling(targetBytes)
   const safeInitScale = maxSafeScale(loaded.width, loaded.height)
 
   let smallest: ImageCompressOutput | null = null
@@ -259,7 +260,7 @@ export async function compressImageToTarget(
         blob,
         width,
         height,
-        reachedTarget: blob.size <= targetBytes,
+        reachedTarget: blob.size <= budget,
         mimeType,
       }
     }
@@ -313,7 +314,7 @@ export async function compressImageToTarget(
     )
     try {
       onProgress?.(45)
-      const hit = await binarySearchQuality(canvas, 0.18, 0.95)
+      const hit = await binarySearchQuality(canvas, 0.12, 0.95)
       onProgress?.(100)
       if (hit) {
         return { blob: hit, width: finalW, height: finalH, reachedTarget: true, mimeType }

@@ -31,6 +31,8 @@ import { ToolCropModal } from '@/components/tools/tool-crop-modal'
 import { formatBytes } from '@/lib/i18n'
 import { compressPdf } from '@/lib/pdf-compress'
 import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { useSession } from '@/lib/session-store'
+import { maxKBForExportSize, safeByteCeiling } from '@/lib/types'
 import {
   canvasToBlob,
   drawToCanvas,
@@ -76,6 +78,8 @@ const QUALITY_PRESETS: Record<
 
 const MAX_KB_OPTIONS: { label: string; bytes: number | null }[] = [
   { label: 'Auto', bytes: null },
+  { label: '50 KB', bytes: 50 * 1024 },
+  { label: '100 KB', bytes: 100 * 1024 },
   { label: '200 KB', bytes: 200 * 1024 },
   { label: '300 KB', bytes: 300 * 1024 },
   { label: '500 KB', bytes: 500 * 1024 },
@@ -155,12 +159,16 @@ export function ImageToPdfTool({
   customerName?: string
   onSignPdf?: (file: File) => void
 }) {
+  const { exportSize } = useSession()
   const [images, setImages] = useState<PlacedImage[]>([])
   const [pageCount, setPageCount] = useState(1)
   const [currentPage, setCurrentPage] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [quality, setQuality] = useState<QualityKey>('medium')
-  const [maxBytes, setMaxBytes] = useState<number | null>(null)
+  const [maxBytes, setMaxBytes] = useState<number | null>(() => {
+    const kb = maxKBForExportSize(exportSize)
+    return kb ? kb * 1024 : null
+  })
   const [customFilename, setCustomFilename] = useState('')
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [busyAction, setBusyAction] = useState<'download' | 'print' | 'share' | 'sign' | null>(null)
@@ -580,7 +588,7 @@ export function ImageToPdfTool({
     copy.set(rawBytes)
     let finalBlob = new Blob([copy], { type: 'application/pdf' })
 
-    if (maxBytes && finalBlob.size > maxBytes) {
+    if (maxBytes && finalBlob.size > safeByteCeiling(maxBytes)) {
       setStatusText('Optimizing size...')
       const compressed = await compressPdf(await finalBlob.arrayBuffer(), {
         targetBytes: maxBytes,
