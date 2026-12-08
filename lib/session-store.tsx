@@ -12,11 +12,10 @@ import {
 } from 'react'
 import { toast } from 'sonner'
 import type { DocData, DocId, DocStore, ExportSize } from '@/lib/types'
-import { TRANSLATIONS, type AppLanguage, type Translations } from '@/lib/i18n'
+import { STRINGS, type Translations } from '@/lib/i18n'
 import { idbGet, idbSet } from '@/lib/idb'
 
 const SETTINGS_KEY = 'qds:exportSize'
-const LANG_KEY = 'qds:language'
 const ENHANCE_KEY = 'qds:autoEnhance'
 const LEGACY_SESSION_KEY = 'session'
 const SESSIONS_KEY = 'sessions:v2'
@@ -59,14 +58,17 @@ interface SessionContextValue {
   endSession: () => void
   deleteSession: (sessionId: string) => void
   clearAllSessions: () => void
-  setDocSide: (id: DocId, side: 'front' | 'back', dataUrl: string) => void
+  setDocSide: (
+    id: DocId,
+    side: 'front' | 'back',
+    dataUrl: string,
+    meta?: { passportSpecId?: string; passportOriginalSrc?: string },
+  ) => void
   setOtherImages: (images: DocData['images']) => void
   clearDoc: (id: DocId) => void
   clearDocSide: (id: DocId, side: 'front' | 'back') => void
   exportSize: ExportSize
   setExportSize: (size: ExportSize) => void
-  language: AppLanguage
-  setLanguage: (lang: AppLanguage) => void
   t: Translations
   autoEnhanceDefault: boolean
   setAutoEnhanceDefault: (enabled: boolean) => void
@@ -103,7 +105,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<CustomerSession[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [exportSize, setExportSizeState] = useState<ExportSize>('original')
-  const [language, setLanguageState] = useState<AppLanguage>('en')
   const [autoEnhanceDefault, setAutoEnhanceDefaultState] = useState<boolean>(true)
   const [hydrated, setHydrated] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
@@ -133,11 +134,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try {
         const savedSize = localStorage.getItem(SETTINGS_KEY) as ExportSize | null
         if (savedSize && !cancelled) setExportSizeState(savedSize)
-
-        const savedLang = localStorage.getItem(LANG_KEY) as AppLanguage | null
-        if ((savedLang === 'en' || savedLang === 'bn') && !cancelled) {
-          setLanguageState(savedLang)
-        }
 
         const savedEnhance = localStorage.getItem(ENHANCE_KEY)
         if (savedEnhance !== null && !cancelled) {
@@ -232,15 +228,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const setLanguage = useCallback((lang: AppLanguage) => {
-    setLanguageState(lang)
-    try {
-      localStorage.setItem(LANG_KEY, lang)
-    } catch {
-      // ignore
-    }
-  }, [])
-
   const setAutoEnhanceDefault = useCallback((enabled: boolean) => {
     setAutoEnhanceDefaultState(enabled)
     try {
@@ -312,13 +299,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setDocSide = useCallback(
-    (id: DocId, side: 'front' | 'back', dataUrl: string) => {
+    (
+      id: DocId,
+      side: 'front' | 'back',
+      dataUrl: string,
+      meta?: { passportSpecId?: string; passportOriginalSrc?: string },
+    ) => {
       updateActiveSession((s) => ({
         ...s,
         updatedAt: Date.now(),
         docs: {
           ...s.docs,
-          [id]: { ...s.docs[id], [side]: dataUrl } as DocData,
+          [id]: {
+            ...s.docs[id],
+            [side]: dataUrl,
+            ...(meta?.passportSpecId !== undefined ? { passportSpecId: meta.passportSpecId } : {}),
+            ...(meta?.passportOriginalSrc !== undefined
+              ? { passportOriginalSrc: meta.passportOriginalSrc }
+              : {}),
+          } as DocData,
         },
       }))
     },
@@ -377,8 +376,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [installPrompt])
 
-  const t = TRANSLATIONS[language]
-
   const value = useMemo(
     () => ({
       hydrated,
@@ -400,9 +397,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearDocSide,
       exportSize,
       setExportSize,
-      language,
-      setLanguage,
-      t,
+      t: STRINGS,
       autoEnhanceDefault,
       setAutoEnhanceDefault,
       canInstallPwa: installPrompt !== null,
@@ -428,9 +423,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearDocSide,
       exportSize,
       setExportSize,
-      language,
-      setLanguage,
-      t,
       autoEnhanceDefault,
       setAutoEnhanceDefault,
       installPrompt,

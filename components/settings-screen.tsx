@@ -1,27 +1,44 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Check,
   Download,
-  Languages,
+  HardDrive,
   Sparkles,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { useSession } from '@/lib/session-store'
+import { Progress } from '@/components/ui/progress'
+import { useSession, type CustomerSession } from '@/lib/session-store'
+import { useBackButton } from '@/lib/use-back-button'
+import { formatBytes } from '@/lib/i18n'
 import { EXPORT_SIZE_OPTIONS } from '@/lib/types'
 import { cn } from '@/lib/utils'
+
+function estimateSessionsBytes(sessions: CustomerSession[]): number {
+  let total = 0
+  for (const s of sessions) {
+    for (const doc of Object.values(s.docs)) {
+      if (doc.front) total += Math.round((doc.front.length * 3) / 4)
+      if (doc.back) total += Math.round((doc.back.length * 3) / 4)
+      if (doc.images) {
+        for (const img of doc.images) {
+          total += Math.round((img.src.length * 3) / 4)
+        }
+      }
+    }
+  }
+  return total
+}
 
 export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const {
     exportSize,
     setExportSize,
-    language,
-    setLanguage,
     t,
     autoEnhanceDefault,
     setAutoEnhanceDefault,
@@ -31,6 +48,39 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     installPwa,
   } = useSession()
   const [confirmClearAll, setConfirmClearAll] = useState(false)
+  const [deviceQuota, setDeviceQuota] = useState<{ usage: number; quota: number } | null>(null)
+
+  useBackButton(confirmClearAll, () => setConfirmClearAll(false))
+
+  const savedScansBytes = useMemo(
+    () => estimateSessionsBytes(recentSessions),
+    [recentSessions],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      navigator.storage
+        .estimate()
+        .then((est) => {
+          if (cancelled) return
+          if (typeof est.usage === 'number' && typeof est.quota === 'number' && est.quota > 0) {
+            setDeviceQuota({ usage: est.usage, quota: est.quota })
+          }
+        })
+        .catch(() => {})
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [recentSessions.length])
+
+  // Visual progress against a comfortable 100 MB offline scan budget (or device quota if smaller)
+  const budgetBytes = deviceQuota?.quota
+    ? Math.min(deviceQuota.quota, 150 * 1024 * 1024)
+    : 150 * 1024 * 1024
+  const usedDisplayBytes = Math.max(savedScansBytes, deviceQuota?.usage ?? 0)
+  const storagePct = Math.min(100, Math.round((usedDisplayBytes / Math.max(1, budgetBytes)) * 100))
 
   return (
     <main className="flex min-h-[100dvh] flex-col bg-[#f4f5fb]/50 text-[#141413]">
@@ -50,47 +100,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
       <div className="mx-auto w-full max-w-4xl flex-1 px-4 py-5 sm:px-6 lg:py-8">
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {/* Left Column: Language + Auto-Enhance + Storage */}
+          {/* Left Column: Auto-Enhance + Install + Storage Meter */}
           <div className="space-y-5">
-            {/* Language Selector */}
-            <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
-              <div className="mb-3.5 flex items-center gap-2.5">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#091DBD]/10 text-[#091DBD]">
-                  <Languages className="h-5 w-5" />
-                </span>
-                <div>
-                  <h2 className="text-sm font-bold text-[#141413]">{t.languageLabel}</h2>
-                  <p className="text-xs text-[#5a5a6a]">{t.languageDesc}</p>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#f4f5fb] p-1">
-                <button
-                  type="button"
-                  onClick={() => setLanguage('en')}
-                  className={cn(
-                    'rounded-full py-2 text-xs font-semibold transition-all',
-                    language === 'en'
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'text-[#5a5a6a] hover:text-[#141413]',
-                  )}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguage('bn')}
-                  className={cn(
-                    'rounded-full py-2 text-xs font-semibold transition-all',
-                    language === 'bn'
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'text-[#5a5a6a] hover:text-[#141413]',
-                  )}
-                >
-                  বাংলা (Bengali)
-                </button>
-              </div>
-            </section>
-
             {/* Auto-Enhance Default (Color-Only) */}
             <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
               <div className="flex items-start justify-between gap-3">
@@ -146,17 +157,42 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               </section>
             )}
 
-            {/* Saved Customer Sessions / Storage Cleanup */}
+            {/* Saved Customer Sessions & Live Storage Meter */}
             <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[#141413]">{t.storageTitle}</h2>
-                <span className="rounded-full bg-[#f4f5fb] px-2.5 py-0.5 text-xs font-semibold text-[#091DBD]">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#091DBD]/10 text-[#091DBD]">
+                    <HardDrive className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-bold text-[#141413]">{t.storageTitle}</h2>
+                    <p className="text-xs text-[#5a5a6a]">{t.storageDesc}</p>
+                  </div>
+                </div>
+                <span className="rounded-full bg-[#f4f5fb] px-2.5 py-0.5 text-xs font-bold text-[#091DBD]">
                   {recentSessions.length}
                 </span>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#5a5a6a]">
-                {t.storageDesc}
-              </p>
+
+              {/* Storage Usage Meter */}
+              <div className="mt-4 rounded-xl bg-[#f4f5fb] p-3.5">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#141413]">Device storage used</span>
+                  <span className="font-bold tabular-nums text-[#091DBD]">
+                    {formatBytes(savedScansBytes)}
+                    {deviceQuota?.usage && deviceQuota.usage > savedScansBytes + 512 * 1024
+                      ? ` (${formatBytes(deviceQuota.usage)} total)`
+                      : ''}
+                  </span>
+                </div>
+                <Progress value={storagePct} className="h-2" />
+                <p className="mt-1.5 text-[11px] text-[#5a5a6a]">
+                  {recentSessions.length === 0
+                    ? 'No saved customer scans on device.'
+                    : `${recentSessions.length} saved ${recentSessions.length === 1 ? 'customer' : 'customers'} stored offline.`}
+                </p>
+              </div>
+
               <Button
                 type="button"
                 variant="outline"

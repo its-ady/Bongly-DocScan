@@ -1,5 +1,5 @@
 import { PDFDocument, rgb } from 'pdf-lib'
-import { compressImage, dataUrlToBlob } from '@/lib/image-utils'
+import { compressImage, cropImage, dataUrlToBlob, getImageDimensions } from '@/lib/image-utils'
 import {
   DOC_CONFIGS,
   getDocConfig,
@@ -535,17 +535,19 @@ export async function exportAllDocs(
 // Passport Photo Sheet (A4 & 4×6 inch) layout engine + print-ready PDF builder
 // ---------------------------------------------------------------------------
 
-export type PassportPaperSize = 'a4' | '4x6'
+export type PassportPaperSize = 'a4' | 'a5' | '4x6'
 
 export interface PassportPhotoSpec {
   id: string
   label: string
   widthMM: number
   heightMM: number
+  gapMM?: number
 }
 
 export const PASSPORT_PHOTO_SPECS: PassportPhotoSpec[] = [
-  { id: '35x45', label: 'Indian Passport (35 × 45 mm)', widthMM: 35, heightMM: 45 },
+  { id: '35x45', label: 'Indian Passport (35 × 45 mm · 8/4×6 · 30/A4)', widthMM: 35, heightMM: 45 },
+  { id: '31x39', label: 'Compact Passport (31 × 39 mm · 20/A5 · 42/A4)', widthMM: 31, heightMM: 39, gapMM: 1.5 },
   { id: '25x35', label: 'Stamp Size (25 × 35 mm)', widthMM: 25, heightMM: 35 },
   { id: '35x35', label: 'Square (35 × 35 mm)', widthMM: 35, heightMM: 35 },
   { id: '20x25', label: 'Mini Stamp (20 × 25 mm)', widthMM: 20, heightMM: 25 },
@@ -560,6 +562,13 @@ export interface PassportSheetBox {
   hMM: number
 }
 
+export interface PassportCutLine {
+  x1MM: number
+  y1MM: number
+  x2MM: number
+  y2MM: number
+}
+
 export interface PassportSheetLayout {
   paperWidthMM: number
   paperHeightMM: number
@@ -571,6 +580,7 @@ export interface PassportSheetLayout {
   usedRows: number
   gapMM: number
   boxes: PassportSheetBox[]
+  cutLines: PassportCutLine[]
 }
 
 /**
@@ -585,10 +595,29 @@ export function computePassportSheetLayout(
   photoWidthMM: number,
   photoHeightMM: number,
   requestedCopies: number,
+  customGapMM?: number,
 ): PassportSheetLayout {
-  const gapMM = paper === '4x6' ? 2.2 : 3.0
-  const baseMarginX = paper === '4x6' ? 2.5 : 7.0
-  const baseMarginY = paper === '4x6' ? 3.2 : 6.0
+  const gapMM = customGapMM ?? (paper === '4x6' ? 2.2 : paper === 'a5' ? 2.5 : 3.0)
+  const baseMarginX =
+    customGapMM !== undefined
+      ? paper === '4x6'
+        ? 2.5
+        : 4.5
+      : paper === '4x6'
+        ? 2.5
+        : paper === 'a5'
+          ? 4.5
+          : 7.0
+  const baseMarginY =
+    customGapMM !== undefined
+      ? paper === '4x6'
+        ? 3.2
+        : 4.5
+      : paper === '4x6'
+        ? 3.2
+        : paper === 'a5'
+          ? 4.5
+          : 6.0
 
   const candidates =
     paper === 'a4'
@@ -596,11 +625,17 @@ export function computePassportSheetLayout(
           { w: 210, h: 297, orientation: 'portrait' as const },
           { w: 297, h: 210, orientation: 'landscape' as const },
         ]
-      : [
-          // Prefer landscape on 4×6 when capacity ties or exceeds portrait (fits 4×2 = 8 for 35×45 mm).
-          { w: 152.4, h: 101.6, orientation: 'landscape' as const },
-          { w: 101.6, h: 152.4, orientation: 'portrait' as const },
-        ]
+      : paper === 'a5'
+        ? [
+            // A5 (148 × 210 mm): Portrait fits 4×5 = 20 of 31×39 mm (1.5 mm gap, 9.75 mm L/R, 4.5 mm T/B).
+            { w: 148, h: 210, orientation: 'portrait' as const },
+            { w: 210, h: 148, orientation: 'landscape' as const },
+          ]
+        : [
+            // Prefer landscape on 4×6 when capacity ties or exceeds portrait (fits 4×2 = 8 for 35×45 mm).
+            { w: 152.4, h: 101.6, orientation: 'landscape' as const },
+            { w: 101.6, h: 152.4, orientation: 'portrait' as const },
+          ]
 
   let best = {
     w: candidates[0].w,
@@ -625,13 +660,15 @@ export function computePassportSheetLayout(
   const activeCopies = Math.min(Math.max(1, Math.round(requestedCopies)), best.maxCopies)
   const usedRows = Math.ceil(activeCopies / best.cols)
 
-  // Center the grid horizontally on the full sheet width, and start cleanly
-  // from the top margin so partial sheets (e.g. 3 or 4 copies) leave the bottom
-  // of the photo paper clean and reusable for the next customer.
+  // Center horizontally; center vertically when all rows are filled, or keep
+  // top-aligned on partial sheets so remaining photo paper stays reusable.
   const fullGridW = best.cols * photoWidthMM + (best.cols - 1) * gapMM
   const startX = Math.max(baseMarginX, (best.w - fullGridW) / 2)
   const fullGridH = best.rows * photoHeightMM + (best.rows - 1) * gapMM
-  const startY = Math.max(baseMarginY, Math.min(8, (best.h - fullGridH) / 2))
+  const startY =
+    usedRows >= best.rows
+      ? Math.max(baseMarginY, (best.h - fullGridH) / 2)
+      : baseMarginY
 
   const boxes: PassportSheetBox[] = []
   for (let i = 0; i < activeCopies; i++) {
@@ -645,6 +682,63 @@ export function computePassportSheetLayout(
     })
   }
 
+  // Build dashed scissor cut lines strictly around and between the selected
+  // photos only (never extending into empty unused regions of the paper).
+  const halfGap = gapMM / 2
+  const clampX = (v: number) => Math.max(0.5, Math.min(best.w - 0.5, v))
+  const clampY = (v: number) => Math.max(0.5, Math.min(best.h - 0.5, v))
+  const cellX = (c: number) => clampX(startX + c * (photoWidthMM + gapMM) - halfGap)
+  const cellY = (r: number) => clampY(startY + r * (photoHeightMM + gapMM) - halfGap)
+
+  const hIntervals = new Map<number, Array<[number, number]>>()
+  const vIntervals = new Map<number, Array<[number, number]>>()
+  const addSeg = (map: Map<number, Array<[number, number]>>, key: number, a: number, b: number) => {
+    const arr = map.get(key)
+    if (arr) arr.push([a, b])
+    else map.set(key, [[a, b]])
+  }
+
+  for (let i = 0; i < activeCopies; i++) {
+    const c = i % best.cols
+    const r = Math.floor(i / best.cols)
+    const x1 = cellX(c)
+    const x2 = cellX(c + 1)
+    const y1 = cellY(r)
+    const y2 = cellY(r + 1)
+    addSeg(hIntervals, r, x1, x2)
+    addSeg(hIntervals, r + 1, x1, x2)
+    addSeg(vIntervals, c, y1, y2)
+    addSeg(vIntervals, c + 1, y1, y2)
+  }
+
+  const mergeSegments = (segs: Array<[number, number]>): Array<[number, number]> => {
+    const sorted = [...segs].sort((a, b) => a[0] - b[0])
+    const merged: Array<[number, number]> = []
+    for (const [s, e] of sorted) {
+      const last = merged[merged.length - 1]
+      if (last && s <= last[1] + 0.05) {
+        last[1] = Math.max(last[1], e)
+      } else {
+        merged.push([s, e])
+      }
+    }
+    return merged
+  }
+
+  const cutLines: PassportCutLine[] = []
+  for (const [rowKey, segs] of hIntervals.entries()) {
+    const yMM = cellY(rowKey)
+    for (const [x1MM, x2MM] of mergeSegments(segs)) {
+      cutLines.push({ x1MM, y1MM: yMM, x2MM, y2MM: yMM })
+    }
+  }
+  for (const [colKey, segs] of vIntervals.entries()) {
+    const xMM = cellX(colKey)
+    for (const [y1MM, y2MM] of mergeSegments(segs)) {
+      cutLines.push({ x1MM: xMM, y1MM, x2MM: xMM, y2MM })
+    }
+  }
+
   return {
     paperWidthMM: best.w,
     paperHeightMM: best.h,
@@ -656,6 +750,7 @@ export function computePassportSheetLayout(
     usedRows,
     gapMM,
     boxes,
+    cutLines,
   }
 }
 
@@ -665,7 +760,7 @@ export function passportSheetFileName(
   copies: number,
 ): string {
   const safeName = safeFileName(customerName)
-  const paperLabel = paper === 'a4' ? 'A4' : '4x6'
+  const paperLabel = paper === 'a4' ? 'A4' : paper === 'a5' ? 'A5' : '4x6'
   return `${safeName}_Passport_${paperLabel}_${copies}pcs.pdf`
 }
 
@@ -683,14 +778,48 @@ export async function buildPassportSheetPdf(
   copies: number,
   options?: {
     blackBorder?: boolean
+    cutLines?: boolean
     exportSize?: ExportSize
+    gapMM?: number
   },
 ): Promise<Blob> {
   const blackBorder = options?.blackBorder ?? true
-  const layout = computePassportSheetLayout(paper, photoWidthMM, photoHeightMM, copies)
+  const showCutLines = options?.cutLines ?? true
+  const layout = computePassportSheetLayout(
+    paper,
+    photoWidthMM,
+    photoHeightMM,
+    copies,
+    options?.gapMM,
+  )
   const maxKB = options?.exportSize ? maxKBFor(options.exportSize) : null
 
-  // Because PDF reuses ONE embedded XObject for all N copies, even 30 copies
+  // Center-crop source photo to the target print aspect ratio (matching preview object-cover)
+  // so photos never stretch when switching between 35×45, 30×45, Square, or 2×2 in.
+  let fittedSrc = src
+  try {
+    const { width: natW, height: natH } = await getImageDimensions(src)
+    const targetRatio = photoWidthMM / Math.max(1, photoHeightMM)
+    const srcRatio = natW / Math.max(1, natH)
+    if (Math.abs(srcRatio - targetRatio) > 0.015) {
+      let cropW = natW
+      let cropH = natH
+      let cropX = 0
+      let cropY = 0
+      if (srcRatio > targetRatio) {
+        cropW = natH * targetRatio
+        cropX = (natW - cropW) / 2
+      } else {
+        cropH = natW / targetRatio
+        cropY = (natH - cropH) / 2
+      }
+      fittedSrc = await cropImage(src, { x: cropX, y: cropY, width: cropW, height: cropH })
+    }
+  } catch {
+    fittedSrc = src
+  }
+
+  // Because PDF reuses ONE embedded XObject for all N copies, even 36 copies
   // add virtually zero extra bytes beyond the single compressed JPEG!
   const build = async (imgKB: number | null): Promise<Uint8Array> => {
     const pdf = await PDFDocument.create()
@@ -698,7 +827,7 @@ export async function buildPassportSheetPdf(
     const pageH = layout.paperHeightMM * MM_TO_PT
     const page = pdf.addPage([pageW, pageH])
 
-    const processed = await compressImage(src, imgKB, 'image/jpeg')
+    const processed = await compressImage(fittedSrc, imgKB, 'image/jpeg')
     const embedded = await pdf.embedJpg(dataUrlToUint8Array(processed))
 
     for (const box of layout.boxes) {
@@ -717,6 +846,18 @@ export async function buildPassportSheetPdf(
           height: h,
           borderColor: rgb(0, 0, 0),
           borderWidth: 0.9,
+        })
+      }
+    }
+
+    if (showCutLines) {
+      for (const line of layout.cutLines) {
+        page.drawLine({
+          start: { x: line.x1MM * MM_TO_PT, y: pageH - line.y1MM * MM_TO_PT },
+          end: { x: line.x2MM * MM_TO_PT, y: pageH - line.y2MM * MM_TO_PT },
+          thickness: 0.55,
+          color: rgb(0.42, 0.42, 0.42),
+          dashArray: [3.2, 2.2],
         })
       }
     }

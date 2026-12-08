@@ -25,13 +25,15 @@ import {
   Printer,
   Share2,
   Users,
-  Languages,
+  FileSignature,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PassportSheetEditor } from '@/components/passport-sheet-editor'
+import { QUICK_TOOLS, type ToolId } from '@/components/tools/tool-shared'
 import { useSession } from '@/lib/session-store'
+import { useBackButton } from '@/lib/use-back-button'
 import { formatBytes } from '@/lib/i18n'
 import {
   DOC_CONFIGS,
@@ -69,10 +71,16 @@ const COMPACT_SIZE_LABELS: Record<ExportSize, string> = {
 
 export function DashboardScreen({
   onScan,
+  onRecropPassport,
   onOpenSettings,
+  onOpenTool,
+  onSignPdf,
 }: {
   onScan: (docId: DocId, initialSide?: 'front' | 'back') => void
+  onRecropPassport: (src: string, specId?: string) => void
   onOpenSettings: () => void
+  onOpenTool: (tool: ToolId) => void
+  onSignPdf: (file: File) => void
 }) {
   const {
     customerName,
@@ -83,15 +91,13 @@ export function DashboardScreen({
     exportSize,
     setExportSize,
     clearDoc,
-    language,
-    setLanguage,
     t,
   } = useSession()
 
   const [exporting, setExporting] = useState(false)
   const [busyDocAction, setBusyDocAction] = useState<{
     docId: DocId
-    action: 'download' | 'print' | 'share'
+    action: 'download' | 'print' | 'share' | 'sign'
   } | null>(null)
   const [switchDialogOpen, setSwitchDialogOpen] = useState(false)
   const [clearTarget, setClearTarget] = useState<DocId | null>(null)
@@ -99,6 +105,11 @@ export function DashboardScreen({
   const [passportSheetSrc, setPassportSheetSrc] = useState<string | null>(null)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(customerName)
+
+  useBackButton(previewDocId !== null, () => setPreviewDocId(null))
+  useBackButton(passportSheetSrc !== null, () => setPassportSheetSrc(null))
+  useBackButton(switchDialogOpen, () => setSwitchDialogOpen(false))
+  useBackButton(clearTarget !== null, () => setClearTarget(null))
 
   const completedCount = useMemo(
     () => DOC_CONFIGS.filter((c) => isDocComplete(c, docs[c.id])).length,
@@ -202,6 +213,27 @@ export function DashboardScreen({
     }
   }
 
+  const handleSignSingle = async (docId: DocId) => {
+    setBusyDocAction({ docId, action: 'sign' })
+    try {
+      const { blob, filename, notice } = await buildSingleDocFile(
+        customerName,
+        docId,
+        docs[docId],
+        exportSize,
+      )
+      if (notice) toast.message(notice)
+      const pdfFile = new File([blob], filename, { type: 'application/pdf' })
+      setPreviewDocId(null)
+      onSignPdf(pdfFile)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not prepare PDF for signing.'
+      toast.error(message)
+    } finally {
+      setBusyDocAction(null)
+    }
+  }
+
   const previewConfig = previewDocId ? getDocConfig(previewDocId) : null
   const previewData = previewDocId ? docs[previewDocId] : null
 
@@ -278,15 +310,6 @@ export function DashboardScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}
-              aria-label="Toggle language"
-              className="inline-flex h-9 items-center gap-1 rounded-full border border-[#e0e4f8] bg-[#f4f5fb] px-3 text-xs font-semibold text-[#141413] transition-colors hover:border-[#091DBD]/40 hover:text-[#091DBD]"
-            >
-              <Languages className="h-3.5 w-3.5 text-[#091DBD]" />
-              {language === 'en' ? 'বাংলা' : 'EN'}
-            </button>
             <Button
               variant="ghost"
               size="icon"
@@ -407,22 +430,28 @@ export function DashboardScreen({
                       <button
                         type="button"
                         onClick={() => setPreviewDocId(config.id)}
-                        className="flex items-center gap-2 rounded-xl bg-[#f4f5fb] p-2 text-left transition-colors hover:bg-[#eceffb]"
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#f4f5fb] p-2 text-left transition-colors hover:bg-[#eceffb]"
                       >
-                        {thumbs.map((src, i) => (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            key={i}
-                            src={src}
-                            alt={`${displayName} ${i + 1}`}
-                            className="h-12 w-16 rounded-lg border border-[#e0e4f8] bg-white object-cover"
-                          />
-                        ))}
-                        {config.id === 'others' && otherImageCount > 3 && (
-                          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-xs font-bold text-[#091DBD]">
-                            +{otherImageCount - 3}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {thumbs.map((src, i) => (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              key={i}
+                              src={src}
+                              alt={`${displayName} ${i + 1}`}
+                              className="h-12 w-16 rounded-lg border border-[#e0e4f8] bg-white object-cover"
+                            />
+                          ))}
+                          {config.id === 'others' && otherImageCount > 3 && (
+                            <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-xs font-bold text-[#091DBD]">
+                              +{otherImageCount - 3}
+                            </span>
+                          )}
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#091DBD] shadow-2xs">
+                          <Eye className="h-3 w-3" />
+                          View
+                        </span>
                       </button>
                     )}
 
@@ -501,15 +530,6 @@ export function DashboardScreen({
                               <Grid2x2 className="h-4 w-4" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setPreviewDocId(config.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e0e4f8] bg-[#f4f5fb] text-[#141413] transition-colors hover:border-[#091DBD]/40 hover:text-[#091DBD]"
-                            aria-label={`${t.preview} ${displayName}`}
-                            title={t.preview}
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
                           {complete && (
                             <button
                               type="button"
@@ -541,6 +561,51 @@ export function DashboardScreen({
                   </div>
                 )
               })}
+            </div>
+
+            {/* Extra PDF & Image Tools (auto-names exported files with customerName) */}
+            <div className="mt-6">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#5a5a6a]">PDF & Image Tools</h2>
+                <span className="text-[11px] font-medium text-[#5a5a6a]">
+                  Auto-named for customer
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {QUICK_TOOLS.map((tool) => {
+                  const ToolIcon = tool.icon
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onOpenTool(tool.id)}
+                      className="group flex flex-col items-start gap-2 rounded-2xl border border-[#e0e4f8] bg-white p-3.5 text-left shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_6px_22px_rgba(9,29,189,0.1)] active:scale-[0.98]"
+                    >
+                      <div
+                        className={cn(
+                          'flex h-9 w-9 items-center justify-center rounded-xl transition-transform group-hover:scale-105',
+                          tool.accent === 'green'
+                            ? 'bg-[#029E76]/15 text-[#029E76]'
+                            : tool.accent === 'orange'
+                              ? 'bg-[#DB7532]/15 text-[#DB7532]'
+                              : 'bg-[#091DBD]/12 text-[#091DBD]',
+                        )}
+                      >
+                        <ToolIcon className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0 w-full">
+                        <p className="truncate text-xs font-bold text-[#141413] group-hover:text-[#091DBD]">
+                          {tool.shortTitle}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-[#5a5a6a]">
+                          {tool.desc}
+                        </p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 
@@ -796,57 +861,102 @@ export function DashboardScreen({
                   className="h-10 w-full rounded-full"
                 >
                   <Grid2x2 className="h-4 w-4" />
-                  {t.passportSheet} (A4 / 4×6)
+                  {t.passportSheet} (4×6 / A5 / A4)
                 </Button>
               )}
-              {isDocComplete(previewConfig, previewData) && (
-                <div className="flex items-center gap-2">
-                  {previewDocId !== 'image-tools' && (
+              {isDocComplete(previewConfig, previewData) &&
+                (previewDocId === 'image-tools' ? (
+                  <div className="flex items-center gap-2">
                     <Button
                       variant="outline"
                       disabled={busyDocAction !== null}
-                      onClick={() => handlePrintSingle(previewDocId)}
+                      onClick={() => handleShareSingle(previewDocId)}
                       className="h-10 flex-1 rounded-full"
                     >
                       {busyDocAction?.docId === previewDocId &&
-                      busyDocAction.action === 'print' ? (
+                      busyDocAction.action === 'share' ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <Printer className="h-4 w-4" />
+                        <Share2 className="h-4 w-4" />
                       )}
-                      {t.print}
+                      {t.share}
                     </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    disabled={busyDocAction !== null}
-                    onClick={() => handleShareSingle(previewDocId)}
-                    className="h-10 flex-1 rounded-full"
-                  >
-                    {busyDocAction?.docId === previewDocId &&
-                    busyDocAction.action === 'share' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Share2 className="h-4 w-4" />
-                    )}
-                    {t.share}
-                  </Button>
-                  <Button
-                    variant={previewDocId === 'image-tools' ? 'outline' : 'default'}
-                    disabled={busyDocAction !== null}
-                    onClick={() => handleDownloadSingle(previewDocId)}
-                    className="h-10 flex-[1.3] rounded-full"
-                  >
-                    {busyDocAction?.docId === previewDocId &&
-                    busyDocAction.action === 'download' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    {previewDocId === 'image-tools' ? t.downloadImage : t.downloadPdf}
-                  </Button>
-                </div>
-              )}
+                    <Button
+                      variant="outline"
+                      disabled={busyDocAction !== null}
+                      onClick={() => handleDownloadSingle(previewDocId)}
+                      className="h-10 flex-[1.3] rounded-full"
+                    >
+                      {busyDocAction?.docId === previewDocId &&
+                      busyDocAction.action === 'download' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      {t.downloadImage}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <Button
+                        variant="outline"
+                        disabled={busyDocAction !== null}
+                        onClick={() => handleSignSingle(previewDocId)}
+                        className="h-10 rounded-full border-[#091DBD]/40 text-xs font-semibold text-[#091DBD] hover:bg-[#091DBD] hover:text-white"
+                      >
+                        {busyDocAction?.docId === previewDocId &&
+                        busyDocAction.action === 'sign' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <FileSignature className="h-4 w-4" />
+                        )}
+                        Sign
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busyDocAction !== null}
+                        onClick={() => handlePrintSingle(previewDocId)}
+                        className="h-10 rounded-full text-xs font-semibold"
+                      >
+                        {busyDocAction?.docId === previewDocId &&
+                        busyDocAction.action === 'print' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Printer className="h-4 w-4" />
+                        )}
+                        {t.print}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busyDocAction !== null}
+                        onClick={() => handleShareSingle(previewDocId)}
+                        className="h-10 rounded-full text-xs font-semibold"
+                      >
+                        {busyDocAction?.docId === previewDocId &&
+                        busyDocAction.action === 'share' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Share2 className="h-4 w-4" />
+                        )}
+                        {t.share}
+                      </Button>
+                    </div>
+                    <Button
+                      disabled={busyDocAction !== null}
+                      onClick={() => handleDownloadSingle(previewDocId)}
+                      className="h-11 w-full rounded-full font-semibold"
+                    >
+                      {busyDocAction?.docId === previewDocId &&
+                      busyDocAction.action === 'download' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      {t.downloadPdf}
+                    </Button>
+                  </div>
+                ))}
             </div>
           </div>
         </div>
@@ -856,8 +966,16 @@ export function DashboardScreen({
       {passportSheetSrc && (
         <div className="fixed inset-0 z-50 flex flex-col bg-[#f4f5fb]">
           <PassportSheetEditor
+            key={`${passportSheetSrc}:${docs['image-tools']?.passportSpecId ?? 'auto'}`}
             src={passportSheetSrc}
             customerName={customerName}
+            specId={docs['image-tools']?.passportSpecId}
+            onRecrop={() => {
+              const sourceForRecrop =
+                docs['image-tools']?.passportOriginalSrc ?? passportSheetSrc
+              setPassportSheetSrc(null)
+              onRecropPassport(sourceForRecrop, docs['image-tools']?.passportSpecId)
+            }}
             onBack={() => setPassportSheetSrc(null)}
           />
         </div>

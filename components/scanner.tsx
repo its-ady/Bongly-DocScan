@@ -20,8 +20,7 @@ import {
   Share2,
   Maximize2,
   Scan,
-  Lock,
-  Unlock,
+  FileSignature,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -29,6 +28,7 @@ import { CropEditor } from '@/components/crop-editor'
 import { ArrangeEditor, PAGE_H, PAGE_W, type PlacedImage } from '@/components/arrange-editor'
 import { PassportSheetEditor } from '@/components/passport-sheet-editor'
 import { useSession } from '@/lib/session-store'
+import { useBackButton } from '@/lib/use-back-button'
 import { formatBytes } from '@/lib/i18n'
 import {
   warpPerspective,
@@ -67,6 +67,7 @@ const mmToPixels = (mm: number) => Math.round((mm / 25.4) * CROP_DPI)
 const CROP_PRESETS: CropPreset[] = [
   { label: 'Free Crop' },
   { label: '35 mm × 45 mm', ratio: 35 / 45, width: mmToPixels(35), height: mmToPixels(45), specId: '35x45' },
+  { label: '31 mm × 39 mm (20/A5 · 42/A4)', ratio: 31 / 39, width: mmToPixels(31), height: mmToPixels(39), specId: '31x39' },
   { label: '25 mm × 35 mm', ratio: 25 / 35, width: mmToPixels(25), height: mmToPixels(35), specId: '25x35' },
   { label: '35 mm × 35 mm', ratio: 1, width: mmToPixels(35), height: mmToPixels(35), specId: '35x35' },
   { label: '20 mm × 25 mm', ratio: 20 / 25, width: mmToPixels(20), height: mmToPixels(25), specId: '20x25' },
@@ -108,14 +109,22 @@ function fitQuadToAspect(quad: Quad, ratio: number, maxW: number, maxH: number):
   }
 }
 
+export interface InitialRecropConfig {
+  src: string
+  specId?: string
+  returnToSheet?: boolean
+}
+
 interface Props {
   docId: DocId
   initialSide?: 'front' | 'back'
+  initialRecrop?: InitialRecropConfig
   onExit: () => void
   onScanDoc: (docId: DocId) => void
+  onSignPdf?: (file: File) => void
 }
 
-export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
+export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, onSignPdf }: Props) {
   const config = getDocConfig(docId)
   const {
     customerName,
@@ -130,26 +139,41 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
   const startSideIdx = initialSide ? Math.max(0, config.sides.indexOf(initialSide)) : 0
   const [sideIndex, setSideIndex] = useState(startSideIdx)
   const [phase, setPhase] = useState<Phase>(() =>
-    docId === 'others' && (docs.others.images ?? []).length > 0 ? 'arrange' : 'camera',
+    initialRecrop
+      ? 'crop'
+      : docId === 'others' && (docs.others.images ?? []).length > 0
+        ? 'arrange'
+        : 'camera',
   )
   const [capturedSrc, setCapturedSrc] = useState<string | null>(null)
   const [enhancedSrc, setEnhancedSrc] = useState<string | null>(null)
   const [enhanced, setEnhanced] = useState(false)
   const [cropQuad, setCropQuad] = useState<Quad | null>(null)
   const [previewSrc, setPreviewSrc] = useState<string | null>(null)
+  const [rawPreviewSrc, setRawPreviewSrc] = useState<string | null>(null)
+  const [enhancedPreviewSrc, setEnhancedPreviewSrc] = useState<string | null>(null)
   const [processing, setProcessing] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [flashOn, setFlashOn] = useState(false)
+  const [hasTorch, setHasTorch] = useState(false)
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null)
+  const [zoomLevel, setZoomLevel] = useState(1)
   const [capturedDims, setCapturedDims] = useState<{ width: number; height: number } | null>(null)
   const [arrangedImages, setArrangedImages] = useState<PlacedImage[]>(() =>
     docId === 'others' ? (docs.others.images ?? []) : [],
   )
-  // Default Passport Photo to standard 35×45 mm Indian Passport ratio, with
-  // independent edge adjustment by default (user can toggle Ratio Lock anytime).
-  const [cropPreset, setCropPreset] = useState<CropPreset>(() =>
-    docId === 'image-tools' ? CROP_PRESETS[1] : CROP_PRESETS[0],
+  // Default Passport Photo to standard 35×45 mm Indian Passport ratio (or active recrop spec).
+  // Every preset locks its aspect ratio automatically; "Free Crop" unlocks free resizing.
+  const [cropPreset, setCropPreset] = useState<CropPreset>(() => {
+    if (initialRecrop?.specId === 'free') return CROP_PRESETS[0]
+    if (initialRecrop?.specId) {
+      return CROP_PRESETS.find((p) => p.specId === initialRecrop.specId) ?? CROP_PRESETS[1]
+    }
+    return docId === 'image-tools' ? CROP_PRESETS[1] : CROP_PRESETS[0]
+  })
+  const [returnToSheet, setReturnToSheet] = useState<boolean>(
+    Boolean(initialRecrop?.returnToSheet),
   )
-  const [ratioLocked, setRatioLocked] = useState(false)
   const [outputFormat, setOutputFormat] = useState(OUTPUT_FORMATS[0])
 
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -188,25 +212,41 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
 
   const toggleFlash = useCallback(async () => {
     const stream = streamRef.current
-    if (!stream) return
+    if (!stream || !hasTorch) return
     try {
       const videoTrack = stream.getVideoTracks()[0]
       if (videoTrack) {
-        const capabilities = (videoTrack.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
-          torch?: boolean
-        }
-        if (capabilities.torch) {
-          const constraints: MediaTrackConstraints & {
-            advanced?: Array<{ torch?: boolean }>
-          } = { advanced: [{ torch: !flashOn }] }
-          await videoTrack.applyConstraints(constraints)
-          setFlashOn(!flashOn)
-        }
+        const constraints: MediaTrackConstraints & {
+          advanced?: Array<{ torch?: boolean }>
+        } = { advanced: [{ torch: !flashOn }] }
+        await videoTrack.applyConstraints(constraints)
+        setFlashOn(!flashOn)
       }
-    } catch (e) {
-      console.error('Flashlight toggle failed:', e)
+    } catch {
+      toast.error('Flash is unavailable on this camera.')
     }
-  }, [flashOn])
+  }, [flashOn, hasTorch])
+
+  const applyZoom = useCallback(
+    async (targetZoom: number) => {
+      const stream = streamRef.current
+      if (!stream || !zoomRange) return
+      const clamped = Math.max(zoomRange.min, Math.min(zoomRange.max, targetZoom))
+      try {
+        const videoTrack = stream.getVideoTracks()[0]
+        if (videoTrack) {
+          const constraints: MediaTrackConstraints & {
+            advanced?: Array<{ zoom?: number }>
+          } = { advanced: [{ zoom: clamped }] }
+          await videoTrack.applyConstraints(constraints)
+          setZoomLevel(clamped)
+        }
+      } catch {
+        // Ignore unsupported zoom steps
+      }
+    },
+    [zoomRange],
+  )
 
   const openCameraStream = useCallback(async () => {
     stopCamera()
@@ -227,11 +267,35 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
         videoRef.current.srcObject = stream
         await videoRef.current.play().catch(() => {})
       }
+
+      const videoTrack = stream.getVideoTracks()[0]
+      const caps = (videoTrack?.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
+        torch?: boolean
+        zoom?: { min?: number; max?: number; step?: number }
+      }
+      setHasTorch(Boolean(caps.torch))
+      if (
+        caps.zoom &&
+        typeof caps.zoom.min === 'number' &&
+        typeof caps.zoom.max === 'number' &&
+        caps.zoom.max > caps.zoom.min + 0.15
+      ) {
+        const min = caps.zoom.min
+        const max = caps.zoom.max
+        setZoomRange({ min, max })
+        setZoomLevel(Math.max(min, Math.min(max, 1)))
+      } else {
+        setZoomRange(null)
+        setZoomLevel(1)
+      }
+
       setCameraError(null)
       setFlashOn(false)
     } catch {
       setCameraError(t.cameraError)
       setFlashOn(false)
+      setHasTorch(false)
+      setZoomRange(null)
     }
   }, [stopCamera, t.cameraError])
 
@@ -257,6 +321,50 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
       stopCamera()
     }
   }, [phase, openCameraStream, stopCamera])
+
+  // Load initial image immediately into the Crop phase when opened via Recrop.
+  useEffect(() => {
+    if (!initialRecrop?.src) return
+    let cancelled = false
+    const presetRatio =
+      initialRecrop.specId === 'free'
+        ? undefined
+        : (
+            (initialRecrop.specId
+              ? CROP_PRESETS.find((p) => p.specId === initialRecrop.specId)
+              : CROP_PRESETS[1]) ?? CROP_PRESETS[1]
+          ).ratio
+
+    ;(async () => {
+      try {
+        const dims = await getImageDimensions(initialRecrop.src)
+        if (cancelled) return
+        const full: Quad = {
+          tl: { x: 0, y: 0 },
+          tr: { x: dims.width, y: 0 },
+          br: { x: dims.width, y: dims.height },
+          bl: { x: 0, y: dims.height },
+        }
+        const initial =
+          docId === 'image-tools' && presetRatio
+            ? fitQuadToAspect(full, presetRatio, dims.width, dims.height)
+            : full
+        setCapturedSrc(initialRecrop.src)
+        setCapturedDims(dims)
+        setCropQuad(initial)
+        liveQuadRef.current = initial
+      } catch {
+        if (!cancelled) {
+          toast.error('Could not load photo for recropping.')
+          setPhase('camera')
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [initialRecrop, docId])
 
   const capture = async () => {
     const video = videoRef.current
@@ -303,6 +411,8 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
     setCropQuad(null)
     liveQuadRef.current = null
     setPreviewSrc(null)
+    setRawPreviewSrc(null)
+    setEnhancedPreviewSrc(null)
     setPhase('camera')
   }
 
@@ -336,12 +446,20 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
           br: rotPt(oldQuad.tr),
           bl: rotPt(oldQuad.br),
         }
-        setCropQuad(rotatedQuad)
-        liveQuadRef.current = rotatedQuad
+        const nextQuad =
+          docId === 'image-tools' && cropPreset.ratio
+            ? fitQuadToAspect(rotatedQuad, cropPreset.ratio, newDims.width, newDims.height)
+            : rotatedQuad
+        setCropQuad(nextQuad)
+        liveQuadRef.current = nextQuad
       } else {
         const detected = await detectDocumentQuad(rotated)
-        setCropQuad(detected)
-        liveQuadRef.current = detected
+        const nextQuad =
+          docId === 'image-tools' && cropPreset.ratio
+            ? fitQuadToAspect(detected, cropPreset.ratio, newDims.width, newDims.height)
+            : detected
+        setCropQuad(nextQuad)
+        liveQuadRef.current = nextQuad
       }
     } catch {
       toast.error('Could not rotate the image.')
@@ -503,48 +621,90 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
     }
   }
 
+  const warpAndFormat = async (source: string, quad: Quad): Promise<string> => {
+    if (docId === 'image-tools') {
+      const minX = Math.max(0, Math.min(quad.tl.x, quad.tr.x, quad.br.x, quad.bl.x))
+      const maxX = Math.max(quad.tl.x, quad.tr.x, quad.br.x, quad.bl.x)
+      const minY = Math.max(0, Math.min(quad.tl.y, quad.tr.y, quad.br.y, quad.bl.y))
+      const maxY = Math.max(quad.tl.y, quad.tr.y, quad.br.y, quad.bl.y)
+      const rectW = Math.max(1, maxX - minX)
+      const rectH = Math.max(1, maxY - minY)
+
+      if (cropPreset.width && cropPreset.height) {
+        return cropImage(
+          source,
+          { x: minX, y: minY, width: rectW, height: rectH },
+          { width: cropPreset.width, height: cropPreset.height, mimeType: outputFormat.mimeType },
+        )
+      }
+      return cropImage(
+        source,
+        { x: minX, y: minY, width: rectW, height: rectH },
+        { mimeType: outputFormat.mimeType },
+      )
+    }
+    return warpPerspective(source, quad)
+  }
+
   // Straighten (perspective correct) the selected quad and show a preview.
   const processCrop = async () => {
     if (!displaySrc || !liveQuadRef.current) return
     setProcessing(true)
     try {
-      const straightened = await warpPerspective(displaySrc, liveQuadRef.current)
-      let output = straightened
-      if (docId === 'image-tools') {
-        if (cropPreset.width && cropPreset.height) {
-          const { width: naturalWidth, height: naturalHeight } = await getImageDimensions(straightened)
-          const targetRatio = cropPreset.width / cropPreset.height
-          const sourceRatio = naturalWidth / naturalHeight
-          let sourceWidth = naturalWidth
-          let sourceHeight = naturalHeight
-          let sourceX = 0
-          let sourceY = 0
-
-          // Keep the selected output size without stretching the photo. If
-          // perspective correction leaves a tiny ratio difference, trim only
-          // the excess edges before scaling to the requested 300 DPI pixels.
-          if (sourceRatio > targetRatio) {
-            sourceWidth = naturalHeight * targetRatio
-            sourceX = (naturalWidth - sourceWidth) / 2
-          } else if (sourceRatio < targetRatio) {
-            sourceHeight = naturalWidth / targetRatio
-            sourceY = (naturalHeight - sourceHeight) / 2
-          }
-
-          output = await cropImage(
-            straightened,
-            { x: sourceX, y: sourceY, width: sourceWidth, height: sourceHeight },
-            { width: cropPreset.width, height: cropPreset.height, mimeType: outputFormat.mimeType },
-          )
-        } else if (outputFormat.mimeType !== 'image/jpeg') {
-          const { width, height } = await getImageDimensions(straightened)
-          output = await cropImage(straightened, { x: 0, y: 0, width, height }, { mimeType: outputFormat.mimeType })
-        }
+      const output = await warpAndFormat(displaySrc, liveQuadRef.current)
+      if (enhanced) {
+        setEnhancedPreviewSrc(output)
+        setRawPreviewSrc(null)
+      } else {
+        setRawPreviewSrc(output)
+        setEnhancedPreviewSrc(null)
       }
       setPreviewSrc(output)
       setPhase('preview')
     } catch {
       toast.error('Could not crop the image.')
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  // Live Color Enhance toggle directly inside the straightened Preview screen.
+  const togglePreviewEnhance = async () => {
+    if (!previewSrc || processing) return
+    if (enhanced) {
+      if (rawPreviewSrc) {
+        setEnhanced(false)
+        setPreviewSrc(rawPreviewSrc)
+        return
+      }
+      if (!capturedSrc || !liveQuadRef.current) return
+      setProcessing(true)
+      try {
+        const raw = await warpAndFormat(capturedSrc, liveQuadRef.current)
+        setRawPreviewSrc(raw)
+        setEnhanced(false)
+        setPreviewSrc(raw)
+      } catch {
+        toast.error('Could not switch preview.')
+      } finally {
+        setProcessing(false)
+      }
+      return
+    }
+
+    if (enhancedPreviewSrc) {
+      setEnhanced(true)
+      setPreviewSrc(enhancedPreviewSrc)
+      return
+    }
+    setProcessing(true)
+    try {
+      const enh = await enhanceImage(rawPreviewSrc ?? previewSrc)
+      setEnhancedPreviewSrc(enh)
+      setEnhanced(true)
+      setPreviewSrc(enh)
+    } catch {
+      toast.error('Could not enhance the image.')
     } finally {
       setProcessing(false)
     }
@@ -556,6 +716,8 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
       setCropQuad(liveQuadRef.current)
     }
     setPreviewSrc(null)
+    setRawPreviewSrc(null)
+    setEnhancedPreviewSrc(null)
     setPhase('crop')
   }
 
@@ -592,12 +754,25 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
         .catch(() => toast.error('Could not prepare the image.'))
       return
     }
-    setDocSide(docId, currentSide, previewSrc)
+    setDocSide(
+      docId,
+      currentSide,
+      previewSrc,
+      docId === 'image-tools'
+        ? {
+            passportSpecId: cropPreset.specId ?? 'free',
+            passportOriginalSrc: capturedSrc ?? undefined,
+          }
+        : undefined,
+    )
     const allOtherSidesPresent = config.sides.every(
       (side) => side === currentSide || Boolean(docs[docId]?.[side]),
     )
     const isLastSide = sideIndex >= config.sides.length - 1
-    if (isLastSide || (initialSide && allOtherSidesPresent)) {
+    if (docId === 'image-tools' && returnToSheet) {
+      setReturnToSheet(false)
+      setPhase('passport-sheet')
+    } else if (isLastSide || (initialSide && allOtherSidesPresent)) {
       setPhase('done')
     } else {
       setSideIndex((i) => i + 1)
@@ -608,6 +783,8 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
       setCropQuad(null)
       liveQuadRef.current = null
       setPreviewSrc(null)
+      setRawPreviewSrc(null)
+      setEnhancedPreviewSrc(null)
       setPhase('camera')
     }
   }
@@ -690,6 +867,23 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
     }
   }
 
+  const handleSignOutput = async () => {
+    if (!onSignPdf) return
+    setProcessing(true)
+    try {
+      const { blob, filename, notice } = await buildCurrentOutput()
+      if (notice) toast.message(notice)
+      const pdfFile = new File([blob], filename, { type: 'application/pdf' })
+      stopCamera()
+      onSignPdf(pdfFile)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not open PDF for signing.'
+      toast.error(message)
+    } finally {
+      setProcessing(false)
+    }
+  }
+
   // Determine the next document for "Scan Next Document".
   const currentDocOrder = DOC_CONFIGS.findIndex((d) => d.id === docId)
   const nextDoc = DOC_CONFIGS[currentDocOrder + 1]
@@ -703,13 +897,65 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
   const passportSrc =
     previewSrc ?? docs['image-tools']?.front ?? docs['image-tools']?.back ?? null
 
+  // Hardware/browser Back button steps backward cleanly through Scanner phases
+  useBackButton(phase === 'crop', retake)
+  useBackButton(phase === 'preview', editCrop)
+  useBackButton(phase === 'passport-sheet', () => setPhase('done'))
+
+  const zoomStops = zoomRange
+    ? [1, 1.5, 2]
+        .filter((z) => z >= zoomRange.min - 0.01 && z <= zoomRange.max + 0.01)
+        .map((z) => Math.max(zoomRange.min, Math.min(zoomRange.max, z)))
+    : []
+
+  const handleRecropFromSheet = async () => {
+    setReturnToSheet(true)
+    if (capturedSrc) {
+      editCrop()
+      return
+    }
+    const fallbackSrc = docs['image-tools']?.passportOriginalSrc ?? passportSrc
+    if (!fallbackSrc) {
+      setPhase('camera')
+      return
+    }
+    setProcessing(true)
+    try {
+      const dims = await getImageDimensions(fallbackSrc)
+      const full: Quad = {
+        tl: { x: 0, y: 0 },
+        tr: { x: dims.width, y: 0 },
+        br: { x: dims.width, y: dims.height },
+        bl: { x: 0, y: dims.height },
+      }
+      const next = cropPreset.ratio
+        ? fitQuadToAspect(full, cropPreset.ratio, dims.width, dims.height)
+        : full
+      setCapturedSrc(fallbackSrc)
+      setCapturedDims(dims)
+      setCropQuad(next)
+      liveQuadRef.current = next
+      setPreviewSrc(null)
+      setRawPreviewSrc(null)
+      setEnhancedPreviewSrc(null)
+      setPhase('crop')
+    } catch {
+      toast.error('Could not reopen crop editor.')
+    } finally {
+      setProcessing(false)
+    }
+  }
+
   if (phase === 'passport-sheet' && passportSrc) {
+    const lockedSpecId = cropPreset.specId ?? 'free'
     return (
       <main className="fixed inset-0 z-50 flex flex-col bg-[#f4f5fb]">
         <PassportSheetEditor
+          key={`${passportSrc}:${lockedSpecId}`}
           src={passportSrc}
           customerName={customerName}
-          initialSpecId={cropPreset.specId ?? '35x45'}
+          specId={lockedSpecId}
+          onRecrop={() => void handleRecropFromSheet()}
           onBack={() => setPhase('done')}
         />
       </main>
@@ -752,38 +998,6 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
               >
                 {CROP_PRESETS.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}
               </select>
-              {cropPreset.ratio && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextLocked = !ratioLocked
-                    setRatioLocked(nextLocked)
-                    if (nextLocked && capturedDims) {
-                      const base = liveQuadRef.current ?? cropQuad
-                      if (base) {
-                        const fitted = fitQuadToAspect(
-                          base,
-                          cropPreset.ratio!,
-                          capturedDims.width,
-                          capturedDims.height,
-                        )
-                        setCropQuad(fitted)
-                        liveQuadRef.current = fitted
-                      }
-                    }
-                  }}
-                  aria-pressed={ratioLocked}
-                  title={ratioLocked ? 'Ratio Locked' : 'Free Edges'}
-                  className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold backdrop-blur transition-colors ${
-                    ratioLocked
-                      ? 'border-[#029E76] bg-[#029E76] text-white'
-                      : 'border-white/20 bg-black/70 text-white/85 hover:bg-white/15'
-                  }`}
-                >
-                  {ratioLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                  {ratioLocked ? 'Lock' : 'Free'}
-                </button>
-              )}
               <label className="sr-only" htmlFor="output-format">Output format</label>
               <select
                 id="output-format"
@@ -849,17 +1063,56 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
                     {t.cameraGuide}
                   </span>
                 </div>
-                {/* Flash button */}
-                <button
-                  onClick={toggleFlash}
-                  className="absolute right-4 top-20 flex h-12 w-12 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30 transition-colors"
-                  aria-label="Toggle flashlight"
-                >
-                  <Zap className={`h-6 w-6 ${flashOn ? 'fill-yellow-300 text-yellow-300' : ''}`} />
-                </button>
+                {/* Flash button (shown only when camera supports torch) */}
+                {hasTorch && (
+                  <button
+                    type="button"
+                    onClick={toggleFlash}
+                    className={`absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur transition-colors ${
+                      flashOn
+                        ? 'border-[#DB7532] bg-[#DB7532] text-white'
+                        : 'border-white/20 bg-black/55 text-white hover:bg-white/20'
+                    }`}
+                    aria-label="Toggle flashlight"
+                    aria-pressed={flashOn}
+                  >
+                    <Zap className="h-5 w-5" />
+                  </button>
+                )}
+
+                {/* Hardware Zoom pills (1x / 1.5x / 2x) when camera supports zoom */}
+                {zoomStops.length > 1 && (
+                  <div className="absolute inset-x-0 bottom-4 flex justify-center">
+                    <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/60 p-1 backdrop-blur">
+                      {zoomStops.map((stop) => {
+                        const active = Math.abs(zoomLevel - stop) < 0.15
+                        return (
+                          <button
+                            key={stop}
+                            type="button"
+                            onClick={() => void applyZoom(stop)}
+                            className={`h-7 min-w-[40px] rounded-full px-2.5 text-xs font-bold tabular-nums transition-colors ${
+                              active
+                                ? 'bg-[#091DBD] text-white'
+                                : 'text-white/80 hover:text-white'
+                            }`}
+                          >
+                            {stop}×
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </>
+        )}
+
+        {phase === 'crop' && (!displaySrc || !cropQuad) && (
+          <div className="flex h-full items-center justify-center">
+            <Loader2 className="h-8 w-8 animate-spin text-white/80" />
+          </div>
         )}
 
         {phase === 'crop' && displaySrc && cropQuad && (
@@ -867,9 +1120,7 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
             <CropEditor
               src={displaySrc}
               initialQuad={cropQuad}
-              lockedAspectRatio={
-                docId === 'image-tools' && ratioLocked ? cropPreset.ratio : undefined
-              }
+              lockedAspectRatio={docId === 'image-tools' ? cropPreset.ratio : undefined}
               rectangular={docId === 'image-tools'}
               presetLabel={docId === 'image-tools' && cropPreset.ratio ? cropPreset.label : undefined}
               onChange={(q) => {
@@ -938,13 +1189,31 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
         )}
 
         {phase === 'preview' && previewSrc && (
-          <div className="flex h-full w-full items-center justify-center bg-black p-4">
+          <div className="relative flex h-full w-full items-center justify-center bg-black p-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewSrc}
               alt="Straightened document preview"
               className="max-h-full max-w-full rounded-md object-contain shadow-lg"
             />
+            <button
+              type="button"
+              onClick={() => void togglePreviewEnhance()}
+              disabled={processing}
+              aria-pressed={enhanced}
+              className={`absolute right-4 top-4 inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold backdrop-blur transition-colors disabled:opacity-50 ${
+                enhanced
+                  ? 'border-[#029E76] bg-[#029E76] text-white'
+                  : 'border-white/20 bg-black/65 text-white hover:bg-[#091DBD]'
+              }`}
+            >
+              {processing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {enhanced ? 'Color Enhanced' : 'Color Enhance'}
+            </button>
           </div>
         )}
 
@@ -1077,7 +1346,19 @@ export function Scanner({ docId, initialSide, onExit, onScanDoc }: Props) {
                 className="h-12 w-full rounded-full text-base font-semibold"
               >
                 <Grid2x2 className="h-5 w-5" />
-                {t.passportSheet} (A4 / 4×6)
+                {t.passportSheet} (4×6 / A5 / A4)
+              </Button>
+            )}
+
+            {docId !== 'image-tools' && onSignPdf && (
+              <Button
+                variant="secondary"
+                onClick={handleSignOutput}
+                disabled={processing}
+                className="h-11 w-full rounded-full bg-white text-sm font-bold text-[#091DBD] hover:bg-white/90"
+              >
+                <FileSignature className="h-4 w-4" />
+                Add Signature &amp; Self Attested
               </Button>
             )}
 

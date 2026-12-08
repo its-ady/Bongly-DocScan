@@ -7,10 +7,6 @@ import {
   Clock,
   Download,
   FolderOpen,
-  Grid2x2,
-  Languages,
-  ShieldCheck,
-  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -18,8 +14,11 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { QUICK_TOOLS, type ToolId } from '@/components/tools/tool-shared'
 import { useSession, type CustomerSession } from '@/lib/session-store'
+import { useBackButton } from '@/lib/use-back-button'
 import { DOC_CONFIGS, isDocComplete } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 function countCompletedDocs(session: CustomerSession): number {
   return DOC_CONFIGS.filter((c) => isDocComplete(c, session.docs[c.id])).length
@@ -37,20 +36,24 @@ function formatSessionTime(timestamp: number): string {
   return `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${timeStr}`
 }
 
-export function HomeScreen() {
+export function HomeScreen({
+  onOpenTool,
+}: {
+  onOpenTool: (tool: ToolId) => void
+}) {
   const {
     startSession,
     recentSessions,
     resumeSession,
     deleteSession,
-    language,
-    setLanguage,
     t,
     canInstallPwa,
     installPwa,
   } = useSession()
   const [name, setName] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<CustomerSession | null>(null)
+
+  useBackButton(deleteTarget !== null, () => setDeleteTarget(null))
 
   const canStart = name.trim().length > 0
 
@@ -78,38 +81,27 @@ export function HomeScreen() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            {canInstallPwa && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const ok = await installPwa()
-                  if (ok) toast.success('Bongly DocScan installed!')
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#029E76]/30 bg-[#029E76]/10 px-3 py-1.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t.installApp}
-              </button>
-            )}
+          {canInstallPwa && (
             <button
               type="button"
-              onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#e0e4f8] bg-[#f4f5fb] px-3 py-1.5 text-xs font-semibold text-[#141413] transition-colors hover:border-[#091DBD]/40 hover:text-[#091DBD]"
-              aria-label="Switch language"
+              onClick={async () => {
+                const ok = await installPwa()
+                if (ok) toast.success('Bongly DocScan installed!')
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#029E76]/30 bg-[#029E76]/10 px-3.5 py-1.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
             >
-              <Languages className="h-3.5 w-3.5 text-[#091DBD]" />
-              {language === 'en' ? 'বাংলা' : 'English'}
+              <Download className="h-3.5 w-3.5" />
+              {t.installApp}
             </button>
-          </div>
+          )}
         </div>
       </header>
 
       {/* Hero + Customer Session Start (Responsive 1-col Mobile / 2-col Tablet & PC) */}
       <section className="flex-1 bg-[linear-gradient(135deg,#f0f2ff_0%,#FFFFFF_62%)]">
-        <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10 lg:py-14">
+        <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 sm:py-8 lg:py-10">
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
-            {/* Left: Hero Intro & Highlights */}
+            {/* Left: Clean Hero Intro */}
             <div className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#091DBD]/10 px-3 py-1 text-[11px] font-semibold tracking-wider text-[#091DBD]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#029E76]" />
@@ -117,45 +109,12 @@ export function HomeScreen() {
               </span>
 
               <h1 className="mt-3 text-balance text-2xl font-bold tracking-tight text-[#141413] sm:text-3xl lg:text-4xl">
-                {language === 'bn' ? (
-                  <>
-                    দ্রুত <span className="text-[#091DBD]">ডকুমেন্ট ও পাসপোর্ট</span> স্ক্যানার
-                  </>
-                ) : (
-                  <>
-                    Fast <span className="text-[#091DBD]">ID & Passport</span> Scanner
-                  </>
-                )}
+                Fast <span className="text-[#091DBD]">ID & Passport</span> Scanner
               </h1>
 
               <p className="mt-2.5 max-w-md text-pretty text-sm leading-relaxed text-[#5a5a6a] sm:text-[15px]">
                 {t.homeSubtitle}
               </p>
-
-              {/* Compact Feature Stat Cards (visible cleanly on Tablet & PC, compact row on mobile) */}
-              <div className="mt-5 grid w-full max-w-md grid-cols-3 gap-2.5">
-                <div className="rounded-xl bg-[#f4f5fb] p-3 text-center">
-                  <div className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[#091DBD]/12 text-[#091DBD]">
-                    <Grid2x2 className="h-4 w-4" />
-                  </div>
-                  <p className="text-xs font-bold text-[#141413]">A4 & 4×6</p>
-                  <p className="text-[11px] text-[#5a5a6a]">Print Ready</p>
-                </div>
-                <div className="rounded-xl bg-[#f4f5fb] p-3 text-center">
-                  <div className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[#029E76]/12 text-[#029E76]">
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <p className="text-xs font-bold text-[#141413]">50–300 KB</p>
-                  <p className="text-[11px] text-[#5a5a6a]">Sharp Color</p>
-                </div>
-                <div className="rounded-xl bg-[#f4f5fb] p-3 text-center">
-                  <div className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[#DB7532]/12 text-[#DB7532]">
-                    <ShieldCheck className="h-4 w-4" />
-                  </div>
-                  <p className="text-xs font-bold text-[#141413]">100% Local</p>
-                  <p className="text-[11px] text-[#5a5a6a]">Offline</p>
-                </div>
-              </div>
             </div>
 
             {/* Right: Start New Customer Session Card */}
@@ -212,9 +171,58 @@ export function HomeScreen() {
             </div>
           </div>
 
+          {/* Quick PDF & Image Tools — 1-tap instant access without needing customer session */}
+          <div className="mt-6 rounded-2xl border border-[#e0e4f8] bg-white p-4 shadow-[0_4px_24px_rgba(9,29,189,0.06)] sm:p-6">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#141413] sm:text-base">
+                  Quick PDF & Image Tools
+                </h2>
+                <p className="text-xs text-[#5a5a6a]">
+                  Resize, build PDFs & sign directly — no setup
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {QUICK_TOOLS.map((tool) => {
+                const Icon = tool.icon
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => onOpenTool(tool.id)}
+                    className="group flex flex-col items-start gap-2.5 rounded-2xl border border-transparent bg-[#f4f5fb] p-3.5 text-left transition-all hover:border-[#091DBD]/25 hover:bg-[#eef0fc] active:scale-[0.98] sm:p-4"
+                  >
+                    <div
+                      className={cn(
+                        'flex h-10 w-10 items-center justify-center rounded-xl transition-transform group-hover:scale-105',
+                        tool.accent === 'green'
+                          ? 'bg-[#029E76]/15 text-[#029E76]'
+                          : tool.accent === 'orange'
+                            ? 'bg-[#DB7532]/15 text-[#DB7532]'
+                            : 'bg-[#091DBD]/12 text-[#091DBD]',
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 w-full">
+                      <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD]">
+                        {tool.title}
+                      </p>
+                      <p className="mt-0.5 line-clamp-1 text-xs text-[#5a5a6a]">
+                        {tool.desc}
+                      </p>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Recent Customers Responsive Grid (1 col Mobile, 2 col Tablet, 3 col PC) */}
           {recentSessions.length > 0 && (
-            <div className="mt-8 rounded-2xl border border-[#e0e4f8] bg-white p-4 shadow-[0_4px_24px_rgba(9,29,189,0.06)] sm:p-6">
+            <div className="mt-6 rounded-2xl border border-[#e0e4f8] bg-white p-4 shadow-[0_4px_24px_rgba(9,29,189,0.06)] sm:p-6">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[#5a5a6a]">
                   {t.recentCustomers}

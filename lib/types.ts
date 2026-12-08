@@ -29,6 +29,10 @@ export interface DocData {
   back?: string
   // Cropped and arranged images for the Others Docs A4 document.
   images?: OtherImage[]
+  // Locked print spec ID selected on the Passport Photo crop screen (e.g. '35x45', '31x39', 'free').
+  passportSpecId?: string
+  // Uncropped source image for Passport Photo so Recrop preserves the full original frame.
+  passportOriginalSrc?: string
 }
 
 export type DocStore = Record<DocId, DocData>
@@ -68,7 +72,7 @@ export const DOC_CONFIGS: DocConfig[] = [
     id: 'image-tools',
     name: 'Passport Photo',
     sides: ['front'],
-    description: 'Crop, resize & print Passport Photo Sheet (A4 / 4×6)',
+    description: 'Crop, resize & print Passport Photo Sheet (4×6 / A5 / A4)',
   },
 ]
 

@@ -1,5 +1,12 @@
-const CACHE = 'bongly-docscan-v6'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/logo.png', '/icon-192.png', '/icon-512.png']
+const CACHE = 'bongly-docscan-v15'
+const APP_SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/logo.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/pdf.worker.min.mjs',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,7 +42,7 @@ function isStaticAsset(url) {
   return (
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/_next/image') ||
-    /\.(?:js|css|woff2?|ttf|otf|png|jpg|jpeg|svg|webp|ico|webmanifest)$/.test(
+    /\.(?:js|mjs|css|woff2?|ttf|otf|png|jpg|jpeg|svg|webp|ico|webmanifest)$/.test(
       url.pathname,
     )
   )

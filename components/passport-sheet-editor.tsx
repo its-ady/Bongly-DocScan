@@ -1,20 +1,23 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Crop,
   Download,
   Loader2,
   Minus,
   Plus,
   Printer,
   Grid2x2,
+  Scissors,
   Square,
   Share2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { formatBytes } from '@/lib/i18n'
+import { getImageDimensions } from '@/lib/image-utils'
 import {
   PASSPORT_PHOTO_SPECS,
   buildPassportSheetPdf,
@@ -31,29 +34,117 @@ import { cn } from '@/lib/utils'
 interface PassportSheetEditorProps {
   src: string
   customerName: string
-  initialSpecId?: string
+  /** Locked print spec ID from the Crop page (e.g. '35x45', '31x39', 'free'). */
+  specId?: string
+  /** Returns to the Crop page to re-frame or change crop size. */
+  onRecrop?: () => void
   onBack: () => void
 }
 
-const QUICK_COPY_PRESETS = [3, 4, 6, 8, 12]
+const QUICK_COPY_PRESETS = [4, 6, 8, 9, 12, 20]
+const CROP_DPI = 300
+const mmToPx = (mm: number) => Math.round((mm / 25.4) * CROP_DPI)
+
+function specFromNaturalDims(w: number, h: number, allowPresetMatch: boolean): PassportPhotoSpec {
+  if (allowPresetMatch) {
+    for (const spec of PASSPORT_PHOTO_SPECS) {
+      const expectedW = mmToPx(spec.widthMM)
+      const expectedH = mmToPx(spec.heightMM)
+      if (Math.abs(w - expectedW) <= 4 && Math.abs(h - expectedH) <= 4) {
+        return spec
+      }
+    }
+  }
+  const ratio = w / Math.max(1, h)
+  let widthMM: number
+  let heightMM: number
+  if (ratio <= 1) {
+    heightMM = 45
+    widthMM = Math.max(18, Math.round(45 * ratio * 2) / 2)
+  } else {
+    widthMM = 45
+    heightMM = Math.max(18, Math.round((45 / ratio) * 2) / 2)
+  }
+  return {
+    id: 'free',
+    label: `Custom (${widthMM} × ${heightMM} mm)`,
+    widthMM,
+    heightMM,
+  }
+}
 
 export function PassportSheetEditor({
   src,
   customerName,
-  initialSpecId,
+  specId,
+  onRecrop,
   onBack,
 }: PassportSheetEditorProps) {
-  const defaultSpec =
-    PASSPORT_PHOTO_SPECS.find((s) => s.id === initialSpecId) ?? PASSPORT_PHOTO_SPECS[0]
+  const matchedPreset = specId
+    ? PASSPORT_PHOTO_SPECS.find((s) => s.id === specId) ?? null
+    : null
+  const initialSpec = matchedPreset ?? PASSPORT_PHOTO_SPECS[0]
+  const defaultPaper: PassportPaperSize = initialSpec.id === '31x39' ? 'a5' : '4x6'
 
-  const [paper, setPaper] = useState<PassportPaperSize>('4x6')
-  const [photoSpec, setPhotoSpec] = useState<PassportPhotoSpec>(defaultSpec)
+  const [photoSpec, setPhotoSpec] = useState<PassportPhotoSpec>(initialSpec)
+  const [paper, setPaper] = useState<PassportPaperSize>(defaultPaper)
   const [copies, setCopies] = useState<number>(() => {
-    const initial = computePassportSheetLayout('4x6', defaultSpec.widthMM, defaultSpec.heightMM, 8)
-    return Math.min(8, initial.maxCopies)
+    const initial = computePassportSheetLayout(
+      defaultPaper,
+      initialSpec.widthMM,
+      initialSpec.heightMM,
+      99,
+      initialSpec.gapMM,
+    )
+    return initial.maxCopies
   })
   const [blackBorder, setBlackBorder] = useState<boolean>(true)
+  const [cutLines, setCutLines] = useState<boolean>(true)
   const [busy, setBusy] = useState<'download' | 'print' | 'share' | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const update = () => {
+      setStageSize({ w: el.clientWidth, h: el.clientHeight })
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Resolve exact locked dimensions when photo was Free-Cropped or came from a legacy session.
+  useEffect(() => {
+    if (matchedPreset) return
+    let cancelled = false
+    void getImageDimensions(src)
+      .then(({ width, height }) => {
+        if (cancelled) return
+        const resolved = specFromNaturalDims(width, height, !specId)
+        const nextPaper: PassportPaperSize = resolved.id === '31x39' ? 'a5' : '4x6'
+        const nextLayout = computePassportSheetLayout(
+          nextPaper,
+          resolved.widthMM,
+          resolved.heightMM,
+          99,
+          resolved.gapMM,
+        )
+        setPhotoSpec(resolved)
+        setPaper(nextPaper)
+        setCopies(nextLayout.maxCopies)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [src, specId, matchedPreset])
 
   const layout = useMemo(
     () =>
@@ -62,32 +153,22 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         copies,
+        photoSpec.gapMM,
       ),
     [paper, photoSpec, copies],
   )
 
   const handlePaperChange = (nextPaper: PassportPaperSize) => {
+    const wasFullSheet = layout.activeCopies >= layout.maxCopies
     setPaper(nextPaper)
     const nextLayout = computePassportSheetLayout(
       nextPaper,
       photoSpec.widthMM,
       photoSpec.heightMM,
-      copies,
+      99,
+      photoSpec.gapMM,
     )
-    if (copies > nextLayout.maxCopies) {
-      setCopies(nextLayout.maxCopies)
-    }
-  }
-
-  const handleSpecChange = (nextSpec: PassportPhotoSpec) => {
-    setPhotoSpec(nextSpec)
-    const nextLayout = computePassportSheetLayout(
-      paper,
-      nextSpec.widthMM,
-      nextSpec.heightMM,
-      copies,
-    )
-    if (copies > nextLayout.maxCopies) {
+    if (wasFullSheet || copies > nextLayout.maxCopies) {
       setCopies(nextLayout.maxCopies)
     }
   }
@@ -106,7 +187,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       triggerDownload(blob, filename)
@@ -129,7 +210,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       const outcome = await printPdfBlob(blob, filename)
@@ -153,7 +234,7 @@ export function PassportSheetEditor({
         photoSpec.widthMM,
         photoSpec.heightMM,
         layout.activeCopies,
-        { blackBorder },
+        { blackBorder, cutLines, gapMM: photoSpec.gapMM },
       )
       const filename = passportSheetFileName(customerName, paper, layout.activeCopies)
       const outcome = await shareFileBlob(blob, filename, `${customerName} Passport Sheet`)
@@ -192,14 +273,28 @@ export function PassportSheetEditor({
                 Passport Photo Sheet
               </p>
               <p className="truncate text-xs text-[#5a5a6a]">
-                {layout.cols}×{layout.usedRows} grid · {layout.activeCopies}/{layout.maxCopies} pcs
+                {photoSpec.widthMM}×{photoSpec.heightMM} mm · {layout.cols}×{layout.usedRows} grid ·{' '}
+                {layout.activeCopies}/{layout.maxCopies} pcs
               </p>
             </div>
           </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#091DBD]/10 px-3 py-1 text-xs font-semibold text-[#091DBD]">
-            <Grid2x2 className="h-3.5 w-3.5" />
-            {paper === 'a4' ? 'A4' : '4×6 in'}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {onRecrop && (
+              <button
+                type="button"
+                onClick={onRecrop}
+                disabled={busy !== null}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#091DBD] bg-white px-3 text-xs font-semibold text-[#091DBD] transition-colors hover:bg-[#091DBD] hover:text-white disabled:opacity-50"
+              >
+                <Crop className="h-3.5 w-3.5" />
+                Recrop
+              </button>
+            )}
+            <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[#091DBD]/10 px-3 py-1 text-xs font-semibold text-[#091DBD] sm:inline-flex">
+              <Grid2x2 className="h-3.5 w-3.5" />
+              {paper === 'a4' ? 'A4' : paper === 'a5' ? 'A5' : '4×6 in'}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -208,59 +303,53 @@ export function PassportSheetEditor({
         {/* Controls Panel (Top on Mobile, Left Sidebar on PC) */}
         <aside className="flex flex-col justify-between gap-4 border-b border-[#e8eaf6] bg-white px-4 py-3 lg:col-span-5 lg:border-b-0 lg:border-r lg:p-6 xl:col-span-4">
           <div className="space-y-3.5 lg:space-y-5">
-            {/* Paper Size */}
+            {/* Paper Size (Photo size stays locked to the exact crop size) */}
             <div>
-              <p className="mb-1.5 hidden text-xs font-bold uppercase tracking-wider text-[#5a5a6a] lg:block">
-                Paper Size
-              </p>
-              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center lg:flex-col lg:items-stretch">
-                <div className="grid flex-1 grid-cols-2 gap-1.5 rounded-full bg-[#f4f5fb] p-1">
-                  <button
-                    type="button"
-                    onClick={() => handlePaperChange('4x6')}
-                    className={cn(
-                      'rounded-full px-3 py-1.5 text-xs font-semibold transition-all lg:py-2',
-                      paper === '4x6'
-                        ? 'bg-[#091DBD] text-white shadow-xs'
-                        : 'text-[#5a5a6a] hover:text-[#141413]',
-                    )}
-                  >
-                    4×6 Photo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePaperChange('a4')}
-                    className={cn(
-                      'rounded-full px-3 py-1.5 text-xs font-semibold transition-all lg:py-2',
-                      paper === 'a4'
-                        ? 'bg-[#091DBD] text-white shadow-xs'
-                        : 'text-[#5a5a6a] hover:text-[#141413]',
-                    )}
-                  >
-                    A4 Paper
-                  </button>
-                </div>
-
-                <div className="sm:w-56 lg:w-full">
-                  <label htmlFor="passport-photo-spec" className="sr-only">
-                    Photo print size
-                  </label>
-                  <select
-                    id="passport-photo-spec"
-                    value={photoSpec.id}
-                    onChange={(e) => {
-                      const found = PASSPORT_PHOTO_SPECS.find((s) => s.id === e.target.value)
-                      if (found) handleSpecChange(found)
-                    }}
-                    className="h-9 w-full rounded-full border border-[#e0e4f8] bg-[#f4f5fb] px-3.5 text-xs font-semibold text-[#141413] outline-none focus:border-[#091DBD] lg:h-10"
-                  >
-                    {PASSPORT_PHOTO_SPECS.map((spec) => (
-                      <option key={spec.id} value={spec.id}>
-                        {spec.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a6a]">
+                  Paper Size
+                </p>
+                <span className="rounded-full bg-[#f4f5fb] px-2.5 py-0.5 text-[11px] font-semibold text-[#5a5a6a]">
+                  Photo: {photoSpec.widthMM}×{photoSpec.heightMM} mm
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 rounded-full bg-[#f4f5fb] p-1">
+                <button
+                  type="button"
+                  onClick={() => handlePaperChange('4x6')}
+                  className={cn(
+                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
+                    paper === '4x6'
+                      ? 'bg-[#091DBD] text-white shadow-xs'
+                      : 'text-[#5a5a6a] hover:text-[#141413]',
+                  )}
+                >
+                  4×6
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePaperChange('a5')}
+                  className={cn(
+                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
+                    paper === 'a5'
+                      ? 'bg-[#091DBD] text-white shadow-xs'
+                      : 'text-[#5a5a6a] hover:text-[#141413]',
+                  )}
+                >
+                  A5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePaperChange('a4')}
+                  className={cn(
+                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
+                    paper === 'a4'
+                      ? 'bg-[#091DBD] text-white shadow-xs'
+                      : 'text-[#5a5a6a] hover:text-[#141413]',
+                  )}
+                >
+                  A4
+                </button>
               </div>
             </div>
 
@@ -300,7 +389,7 @@ export function PassportSheetEditor({
                           : 'border border-[#e0e4f8] bg-white text-[#141413] hover:border-[#091DBD]/50',
                       )}
                     >
-                      Max ({layout.maxCopies})
+                      Full ({layout.maxCopies})
                     </button>
                   )}
                 </div>
@@ -357,6 +446,23 @@ export function PassportSheetEditor({
                     <Square className="h-3.5 w-3.5" />
                     Border
                   </button>
+
+                  {/* Dashed Cutting Guide Lines Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setCutLines((prev) => !prev)}
+                    aria-pressed={cutLines}
+                    className={cn(
+                      'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
+                      cutLines
+                        ? 'border-[#091DBD] bg-[#091DBD] text-white'
+                        : 'border-[#e0e4f8] bg-white text-[#5a5a6a]',
+                    )}
+                    title="Toggle dashed cutting lines around selected photos"
+                  >
+                    <Scissors className="h-3.5 w-3.5" />
+                    Cut Lines
+                  </button>
                 </div>
               </div>
             </div>
@@ -411,39 +517,89 @@ export function PassportSheetEditor({
         </aside>
 
         {/* Live True-Scale Paper Preview Stage */}
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto p-4 sm:p-6 lg:col-span-7 lg:p-10 xl:col-span-8">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-4 sm:p-6 lg:col-span-7 lg:p-8 xl:col-span-8">
           <div
-            className="relative w-full overflow-hidden rounded-sm border border-[#e0e4f8] bg-white shadow-[0_12px_36px_rgba(9,29,189,0.14)]"
-            style={{
-              aspectRatio: `${layout.paperWidthMM} / ${layout.paperHeightMM}`,
-              maxWidth: paper === '4x6' ? '520px' : '440px',
-              maxHeight: '100%',
-            }}
+            ref={stageRef}
+            className="flex min-h-[220px] w-full flex-1 items-center justify-center overflow-hidden"
           >
-            {layout.boxes.map((box, idx) => (
-              <div
-                key={idx}
-                className="absolute box-border overflow-hidden bg-white"
-                style={{
-                  left: `${(box.xMM / layout.paperWidthMM) * 100}%`,
-                  top: `${(box.yMM / layout.paperHeightMM) * 100}%`,
-                  width: `${(box.wMM / layout.paperWidthMM) * 100}%`,
-                  height: `${(box.hMM / layout.paperHeightMM) * 100}%`,
-                  border: blackBorder ? '1.5px solid #000000' : undefined,
-                }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={src}
-                  alt={`Passport copy ${idx + 1}`}
-                  className="h-full w-full object-cover"
-                />
-              </div>
-            ))}
+            {(() => {
+              const paperRatio = layout.paperWidthMM / layout.paperHeightMM
+              const maxW = Math.min(
+                stageSize.w > 0 ? stageSize.w : 320,
+                layout.orientation === 'landscape' ? 540 : 460,
+              )
+              const maxH = stageSize.h > 0 ? stageSize.h : 420
+              let paperPxW = maxW
+              let paperPxH = paperPxW / paperRatio
+              if (paperPxH > maxH) {
+                paperPxH = maxH
+                paperPxW = paperPxH * paperRatio
+              }
+              return (
+                <div
+                  className="relative shrink-0 overflow-hidden rounded-sm border border-[#e0e4f8] bg-white shadow-[0_12px_36px_rgba(9,29,189,0.14)]"
+                  style={{
+                    width: `${Math.max(1, Math.floor(paperPxW))}px`,
+                    height: `${Math.max(1, Math.floor(paperPxH))}px`,
+                  }}
+                >
+                  {layout.boxes.map((box, idx) => (
+                    <div
+                      key={idx}
+                      className="absolute overflow-hidden bg-white"
+                      style={{
+                        left: `${(box.xMM / layout.paperWidthMM) * 100}%`,
+                        top: `${(box.yMM / layout.paperHeightMM) * 100}%`,
+                        width: `${(box.wMM / layout.paperWidthMM) * 100}%`,
+                        height: `${(box.hMM / layout.paperHeightMM) * 100}%`,
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={src}
+                        alt={`Passport copy ${idx + 1}`}
+                        className="h-full w-full object-contain"
+                      />
+                      {blackBorder && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 border border-black"
+                        />
+                      )}
+                    </div>
+                  ))}
+
+                  {/* Dashed Scissor Cutting Lines Overlay (Strictly around selected photos) */}
+                  {cutLines && (
+                    <svg
+                      viewBox={`0 0 ${layout.paperWidthMM} ${layout.paperHeightMM}`}
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full"
+                    >
+                      {layout.cutLines.map((line, idx) => (
+                        <line
+                          key={idx}
+                          x1={line.x1MM}
+                          y1={line.y1MM}
+                          x2={line.x2MM}
+                          y2={line.y2MM}
+                          stroke="#6b7280"
+                          strokeWidth="1"
+                          strokeDasharray="4 3"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ))}
+                    </svg>
+                  )}
+                </div>
+              )
+            })()}
           </div>
-          <p className="mt-3 text-center text-xs font-medium text-[#5a5a6a]">
-            {paper === 'a4' ? 'A4' : '4×6 in'} · {photoSpec.widthMM}×{photoSpec.heightMM} mm ·{' '}
-            {blackBorder ? 'Black Border ON' : 'Border OFF'}
+          <p className="mt-2.5 shrink-0 text-center text-xs font-medium text-[#5a5a6a]">
+            {paper === 'a4' ? 'A4' : paper === 'a5' ? 'A5' : '4×6 in'} · {photoSpec.widthMM}×
+            {photoSpec.heightMM} mm · {blackBorder ? 'Border ON' : 'Border OFF'} ·{' '}
+            {cutLines ? 'Cut Lines ON' : 'Cut Lines OFF'}
           </p>
         </div>
       </div>
