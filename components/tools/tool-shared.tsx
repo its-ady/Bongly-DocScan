@@ -29,7 +29,7 @@ export const QUICK_TOOLS: ToolMeta[] = [
     icon: ImageDown,
     accent: 'blue',
     title: 'Image Resizer',
-    shortTitle: 'Resize Photo',
+    shortTitle: 'Resize Image',
     desc: 'Exact KB/MB & pixel size',
   },
   {
@@ -68,11 +68,12 @@ export function prefixedToolFilename(
   suffix: string,
   ext: string,
 ): string {
-  const cleanBase = base.replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').trim() || 'file'
+  const cleanSuffix = safeFileName(suffix, 'file', 14)
   if (customerName && customerName.trim()) {
-    return `${safeFileName(customerName)}_${suffix}.${ext}`
+    return `${safeFileName(customerName, 'Customer', 18)}_${cleanSuffix}.${ext}`
   }
-  return `${cleanBase}_${suffix}.${ext}`
+  const cleanBase = safeFileName(base, 'File', 18)
+  return `${cleanBase}_${cleanSuffix}.${ext}`
 }
 
 /* ------------------------------------------------------------------ DropZone */

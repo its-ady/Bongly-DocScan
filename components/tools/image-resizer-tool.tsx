@@ -30,7 +30,7 @@ import {
 import { ToolCropModal } from '@/components/tools/tool-crop-modal'
 import { formatBytes } from '@/lib/i18n'
 import { enhanceImage } from '@/lib/image-utils'
-import { shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import {
   baseName,
   compressImageToTarget,
@@ -301,10 +301,11 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
       try {
         const outName = prefixedToolFilename(
           snapshot.length === 1 ? customerName : undefined,
-          baseName(item.file.name, `photo_${idx + 1}`),
-          activePresetId ?? 'resized',
+          baseName(item.file.name, `Image_${idx + 1}`),
+          activePresetId ? activePresetId.replace(/-/g, '_') : 'Image',
           ext,
         )
+        const cleanOrigName = `${safeFileName(baseName(item.file.name, `Image_${idx + 1}`), `Image_${idx + 1}`, 22)}.${ext}`
 
         // Keep untouched only if already under target, no color enhance, no exact pixel change, same format
         if (
@@ -316,7 +317,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           const nextRes: CompressResult = {
             blob: item.file,
             url: URL.createObjectURL(item.file),
-            filename: item.file.name,
+            filename: cleanOrigName,
             kind: 'original',
             reachedTarget: true,
             width: item.origDims?.w,
@@ -369,7 +370,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           ? {
               blob: item.file,
               url: URL.createObjectURL(item.file),
-              filename: item.file.name,
+              filename: cleanOrigName,
               kind: 'original',
               reachedTarget: true,
               width: loaded.width,
@@ -463,8 +464,8 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
         }}
       />
 
-      {/* Left Column: Selected File(s) + Govt Presets + Target Size + Dimensions + CTA */}
-      <div className="flex flex-col gap-4 lg:col-span-7">
+      {/* Controls Column (Second on Mobile so Preview leads, Left 7-col on Desktop) */}
+      <div className="order-2 flex flex-col gap-4 lg:order-1 lg:col-span-7">
         {/* Top File Summary Card */}
         {!isBatch ? (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-3.5 shadow-[0_4px_20px_rgba(9,29,189,0.05)]">
@@ -516,7 +517,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#e0e4f8] bg-white px-4 py-3 shadow-[0_4px_20px_rgba(9,29,189,0.05)]">
             <div>
               <p className="text-sm font-bold text-[#141413]">
-                Batch Queue ({items.length} photos)
+                Batch Queue ({items.length} images)
               </p>
               <p className="text-xs text-[#5a5a6a]">
                 Same target size & dimensions applied to all
@@ -795,8 +796,8 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
         {error && <ToolErrorBanner message={error} />}
       </div>
 
-      {/* Right Column: Single Result Preview OR Batch Queue List */}
-      <div className="lg:col-span-5">
+      {/* Preview Column (First on Mobile, Sticky Right 5-col on Desktop) */}
+      <div className="order-1 lg:sticky lg:top-28 lg:order-2 lg:col-span-5">
         {!isBatch ? (
           single.result ? (
             <div
@@ -893,49 +894,64 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 text-center shadow-[0_4px_20px_rgba(9,29,189,0.04)]">
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f4f5fb] px-2.5 py-1 text-[11px] font-semibold text-[#5a5a6a]">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-4 text-center shadow-[0_4px_20px_rgba(9,29,189,0.05)] sm:p-5">
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#141413]">
                   {autoColor && !showOriginalPreview ? (
                     <>
-                      <Sparkles className="h-3 w-3 text-[#029E76]" />
-                      <span className="text-[#016b50]">Color Enhanced</span>
+                      <Sparkles className="h-3.5 w-3.5 text-[#029E76]" />
+                      <span className="text-[#016b50]">Enhanced</span>
                     </>
                   ) : (
-                    'Original Preview'
+                    'Preview'
                   )}
+                  <span className="font-medium tabular-nums text-[#5a5a6a]">
+                    · {formatBytes(single.file.size)}
+                  </span>
                 </span>
-                {autoColor && single.enhancedPreviewUrl && (
-                  <div className="flex rounded-full bg-[#f4f5fb] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowOriginalPreview(false)}
-                      className={cn(
-                        'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
-                        !showOriginalPreview
-                          ? 'bg-[#029E76] text-white'
-                          : 'text-[#5a5a6a] hover:text-[#141413]',
-                      )}
-                    >
-                      Enhanced
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowOriginalPreview(true)}
-                      className={cn(
-                        'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
-                        showOriginalPreview
-                          ? 'bg-[#091DBD] text-white'
-                          : 'text-[#5a5a6a] hover:text-[#141413]',
-                      )}
-                    >
-                      Original
-                    </button>
-                  </div>
-                )}
+
+                <div className="flex items-center gap-1.5">
+                  {autoColor && single.enhancedPreviewUrl && (
+                    <div className="flex rounded-full bg-[#f4f5fb] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowOriginalPreview(false)}
+                        className={cn(
+                          'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
+                          !showOriginalPreview
+                            ? 'bg-[#029E76] text-white'
+                            : 'text-[#5a5a6a] hover:text-[#141413]',
+                        )}
+                      >
+                        Enhanced
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowOriginalPreview(true)}
+                        className={cn(
+                          'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
+                          showOriginalPreview
+                            ? 'bg-[#091DBD] text-white'
+                            : 'text-[#5a5a6a] hover:text-[#141413]',
+                        )}
+                      >
+                        Original
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={compressing}
+                    onClick={() => setCropItemId(single.id)}
+                    className="inline-flex h-7 items-center gap-1 rounded-full border border-[#091DBD]/35 bg-white px-2.5 text-[11px] font-semibold text-[#091DBD] transition-colors hover:bg-[#091DBD] hover:text-white disabled:opacity-50"
+                  >
+                    <Crop className="h-3 w-3" />
+                    Crop
+                  </button>
+                </div>
               </div>
 
-              <div className="relative w-full overflow-hidden rounded-xl border border-[#e0e4f8] bg-[#f4f5fb] p-1.5">
+              <div className="relative w-full overflow-hidden rounded-xl border border-[#e0e4f8] bg-[#f4f5fb] p-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={
@@ -944,7 +960,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
                       : single.previewUrl
                   }
                   alt={autoColor && !showOriginalPreview ? 'Enhanced preview' : 'Original preview'}
-                  className="max-h-60 w-full rounded-lg bg-white object-contain"
+                  className="max-h-56 w-full rounded-lg bg-white object-contain sm:max-h-64"
                 />
                 {autoColor && enhancingPreview && !single.enhancedPreviewUrl && (
                   <div className="absolute inset-0 flex items-center justify-center bg-white/70 backdrop-blur-[1px]">
@@ -965,7 +981,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           <div className="flex flex-col gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-4 shadow-[0_4px_24px_rgba(9,29,189,0.06)]">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold text-[#141413]">
-                Photos ({readyItems.length}/{items.length} ready)
+                Images ({readyItems.length}/{items.length} ready)
               </p>
               {readyItems.length > 0 && (
                 <Button

@@ -791,12 +791,12 @@ export function PdfSignerTool({
     const copy = new Uint8Array(saved.byteLength)
     copy.set(saved)
     const blob = new Blob([copy], { type: 'application/pdf' })
-    const rawBase = baseName(file.name, 'document')
-    const safeCust = customerName?.trim() ? safeFileName(customerName) : ''
+    const rawBase = safeFileName(baseName(file.name, 'Doc'), 'Doc', 24)
+    const safeCust = customerName?.trim() ? safeFileName(customerName, '', 18) : ''
     const filename =
       safeCust && rawBase.toLowerCase().startsWith(`${safeCust.toLowerCase()}_`)
-        ? `${rawBase}_signed.pdf`
-        : prefixedToolFilename(customerName, rawBase, 'signed', 'pdf')
+        ? `${rawBase}_Sign.pdf`
+        : prefixedToolFilename(customerName, rawBase, 'Sign', 'pdf')
     return { blob, filename }
   }
 
@@ -1090,19 +1090,19 @@ export function PdfSignerTool({
           </p>
         </section>
 
-        {/* Right: Signature Creator, Quick Stamps & Export */}
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-20 lg:col-span-4">
-          {/* Draw / Upload Signature Card */}
+        {/* Right: Signature Panel, Quick Stamps & Export */}
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-28 lg:col-span-4">
+          {/* Signature Panel Card */}
           <div className="flex flex-col gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-4 shadow-[0_4px_20px_rgba(9,29,189,0.06)]">
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-[#141413]">
                 <PenTool className="h-4 w-4 text-[#091DBD]" />
-                Your Signature
+                Signature Panel
               </h2>
               <button
                 type="button"
                 onClick={clearDrawPad}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#f4f5fb] px-2.5 text-[11px] font-semibold text-[#5a5a6a] hover:text-[#141413]"
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#f4f5fb] px-2.5 text-[11px] font-semibold text-[#5a5a6a] transition-colors hover:bg-[#e8eaf6] hover:text-[#141413]"
               >
                 <Eraser className="h-3 w-3" />
                 Clear Pad
@@ -1110,7 +1110,7 @@ export function PdfSignerTool({
             </div>
 
             {/* High-DPI Drawing Pad */}
-            <div className="rounded-xl border border-dashed border-[#c7cff2] bg-[#f4f5fb]/70 p-1.5">
+            <div className="relative rounded-xl border border-dashed border-[#c7cff2] bg-[#f4f5fb]/70 p-1.5">
               <canvas
                 ref={drawCanvasRef}
                 onPointerDown={onPadDown}
@@ -1270,15 +1270,14 @@ export function PdfSignerTool({
                   )}
                 </div>
 
-                {/* 1-tap Self Attested + Signature Combo */}
+                {/* 1-tap Self Attested + Signature Combo (Vibrant Green Confirm Pill) */}
                 <div className="flex gap-2">
                   <Button
                     type="button"
-                    variant="outline"
                     size="sm"
                     disabled={!pageSize.width}
                     onClick={() => placeSignWithSelfAttested(false)}
-                    className="h-9 flex-1 rounded-full border-[#029E76]/45 bg-[#029E76]/10 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
+                    className="h-9 flex-1 rounded-full bg-[#029E76] text-xs font-bold text-white shadow-xs hover:bg-[#029E76]/90"
                   >
                     <Stamp className="h-3.5 w-3.5" />
                     Sign + Self Attested (1-Tap)
@@ -1290,7 +1289,7 @@ export function PdfSignerTool({
                       size="sm"
                       disabled={!pageSize.width}
                       onClick={() => placeSignWithSelfAttested(true)}
-                      className="h-9 rounded-full border-[#029E76]/45 bg-[#029E76]/10 px-3 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
+                      className="h-9 rounded-full border-[#029E76] bg-white px-3 text-xs font-bold text-[#016b50] hover:bg-[#029E76] hover:text-white"
                       title="Place Sign + Self Attested on all pages"
                     >
                       <CopyPlus className="h-3.5 w-3.5" />
@@ -1411,13 +1410,13 @@ export function PdfSignerTool({
 
             {error && <ToolErrorBanner message={error} />}
 
-            {/* Primary Download Signed PDF Button */}
+            {/* Primary Download Signed PDF Button (Single Primary Blue CTA) */}
             <Button
               type="button"
               size="lg"
               disabled={exporting || signatures.length === 0}
               onClick={() => runExport('download')}
-              className="h-12 w-full rounded-full bg-[#029E76] text-sm font-bold text-white shadow-[0_6px_20px_rgba(2,158,118,0.22)] hover:bg-[#029E76]/90"
+              className="h-12 w-full rounded-full text-sm font-bold shadow-[0_6px_20px_rgba(9,29,189,0.22)]"
             >
               {exportAction === 'download' ? (
                 <>

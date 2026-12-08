@@ -23,6 +23,7 @@ import {
   warpPerspective,
   type Quad,
 } from '@/lib/image-utils'
+import { safeFileName } from '@/lib/pdf-utils'
 import { baseName } from '@/lib/tool-image-engine'
 import { cn } from '@/lib/utils'
 
@@ -228,9 +229,11 @@ export function ToolCropModal({
       }
       const outDims = await getImageDimensions(dataUrl)
       const blob = dataUrlToBlob(dataUrl)
-      const croppedFile = new File([blob], `${baseName(filename, 'photo')}_cropped.jpg`, {
-        type: 'image/jpeg',
-      })
+      const croppedFile = new File(
+        [blob],
+        `${safeFileName(baseName(filename, 'Image'), 'Image', 22)}_crop.jpg`,
+        { type: 'image/jpeg' },
+      )
       onConfirm({ file: croppedFile, width: outDims.width, height: outDims.height })
     } finally {
       setApplying(false)

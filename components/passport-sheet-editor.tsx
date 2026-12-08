@@ -256,8 +256,8 @@ export function PassportSheetEditor({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[#f4f5fb] text-[#141413]">
       {/* Top Bar */}
-      <div className="border-b border-[#e8eaf6] bg-white">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+      <div className="border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3.5 py-2.5 sm:px-6 sm:py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Button
               type="button"
@@ -265,6 +265,7 @@ export function PassportSheetEditor({
               size="icon"
               onClick={onBack}
               aria-label="Back"
+              className="h-9 w-9 shrink-0 rounded-full"
             >
               <ArrowLeft className="h-5 w-5" />
             </Button>
@@ -272,7 +273,7 @@ export function PassportSheetEditor({
               <p className="truncate text-sm font-bold text-[#141413] sm:text-base">
                 Passport Photo Sheet
               </p>
-              <p className="truncate text-xs text-[#5a5a6a]">
+              <p className="truncate text-xs tabular-nums text-[#5a5a6a]">
                 {photoSpec.widthMM}×{photoSpec.heightMM} mm · {layout.cols}×{layout.usedRows} grid ·{' '}
                 {layout.activeCopies}/{layout.maxCopies} pcs
               </p>
@@ -284,7 +285,7 @@ export function PassportSheetEditor({
                 type="button"
                 onClick={onRecrop}
                 disabled={busy !== null}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#091DBD] bg-white px-3 text-xs font-semibold text-[#091DBD] transition-colors hover:bg-[#091DBD] hover:text-white disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#091DBD] bg-white px-3.5 text-xs font-semibold text-[#091DBD] transition-colors hover:bg-[#091DBD] hover:text-white disabled:opacity-50"
               >
                 <Crop className="h-3.5 w-3.5" />
                 Recrop
@@ -300,64 +301,40 @@ export function PassportSheetEditor({
 
       {/* Main Responsive Split: Stacked on Mobile, Side-by-Side Studio on Tablet/PC */}
       <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col lg:grid lg:grid-cols-12">
-        {/* Controls Panel (Top on Mobile, Left Sidebar on PC) */}
-        <aside className="flex flex-col justify-between gap-4 border-b border-[#e8eaf6] bg-white px-4 py-3 lg:col-span-5 lg:border-b-0 lg:border-r lg:p-6 xl:col-span-4">
-          <div className="space-y-3.5 lg:space-y-5">
-            {/* Paper Size (Photo size stays locked to the exact crop size) */}
+        {/* Controls Panel (Compact Floating Card on Mobile, Left Sidebar on PC) */}
+        <aside className="flex flex-col justify-between gap-4 border-b border-[#e8eaf6] bg-white px-3.5 py-3 shadow-[0_2px_12px_rgba(9,29,189,0.04)] lg:col-span-5 lg:border-b-0 lg:border-r lg:p-6 lg:shadow-none xl:col-span-4">
+          <div className="space-y-3 lg:space-y-5">
+            {/* Paper Size (Photo size stays locked to exact crop size) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a6a]">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#5a5a6a]">
                   Paper Size
                 </p>
-                <span className="rounded-full bg-[#f4f5fb] px-2.5 py-0.5 text-[11px] font-semibold text-[#5a5a6a]">
+                <span className="text-[11px] font-semibold tabular-nums text-[#5a5a6a]">
                   Photo: {photoSpec.widthMM}×{photoSpec.heightMM} mm
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1 rounded-full bg-[#f4f5fb] p-1">
-                <button
-                  type="button"
-                  onClick={() => handlePaperChange('4x6')}
-                  className={cn(
-                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
-                    paper === '4x6'
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'text-[#5a5a6a] hover:text-[#141413]',
-                  )}
-                >
-                  4×6
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePaperChange('a5')}
-                  className={cn(
-                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
-                    paper === 'a5'
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'text-[#5a5a6a] hover:text-[#141413]',
-                  )}
-                >
-                  A5
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePaperChange('a4')}
-                  className={cn(
-                    'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
-                    paper === 'a4'
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'text-[#5a5a6a] hover:text-[#141413]',
-                  )}
-                >
-                  A4
-                </button>
+                {(['4x6', 'a5', 'a4'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => handlePaperChange(p)}
+                    className={cn(
+                      'rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all lg:py-2',
+                      paper === p
+                        ? 'bg-[#091DBD] text-white shadow-xs'
+                        : 'text-[#5a5a6a] hover:text-[#141413]',
+                    )}
+                  >
+                    {p === '4x6' ? '4×6' : p.toUpperCase()}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Copies & Border */}
-            <div>
-              <p className="mb-1.5 hidden text-xs font-bold uppercase tracking-wider text-[#5a5a6a] lg:block">
-                Copies & Border
-              </p>
+            {/* Copies & Print Options */}
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {availableQuickPresets.map((count) => {
@@ -368,9 +345,9 @@ export function PassportSheetEditor({
                         type="button"
                         onClick={() => setSafeCopies(count)}
                         className={cn(
-                          'h-8 rounded-full px-3 text-xs font-semibold transition-colors',
+                          'h-8 min-w-[2.15rem] rounded-full px-2.5 text-xs font-semibold tabular-nums transition-colors',
                           active
-                            ? 'bg-[#091DBD] text-white'
+                            ? 'bg-[#091DBD] text-white shadow-xs'
                             : 'border border-[#e0e4f8] bg-white text-[#141413] hover:border-[#091DBD]/50',
                         )}
                       >
@@ -383,9 +360,9 @@ export function PassportSheetEditor({
                       type="button"
                       onClick={() => setSafeCopies(layout.maxCopies)}
                       className={cn(
-                        'h-8 rounded-full px-3 text-xs font-semibold transition-colors',
+                        'h-8 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors',
                         layout.activeCopies === layout.maxCopies
-                          ? 'bg-[#091DBD] text-white'
+                          ? 'bg-[#091DBD] text-white shadow-xs'
                           : 'border border-[#e0e4f8] bg-white text-[#141413] hover:border-[#091DBD]/50',
                       )}
                     >
@@ -394,76 +371,75 @@ export function PassportSheetEditor({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {/* Manual stepper */}
-                  <div className="inline-flex items-center rounded-full border border-[#e0e4f8] bg-[#f4f5fb] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setSafeCopies(layout.activeCopies - 1)}
-                      disabled={layout.activeCopies <= 1}
-                      aria-label="Decrease copies"
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#141413] shadow-xs transition-colors hover:text-[#091DBD] disabled:opacity-40"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={layout.maxCopies}
-                      value={layout.activeCopies}
-                      onChange={(e) => {
-                        const parsed = parseInt(e.target.value, 10)
-                        if (!Number.isNaN(parsed)) setSafeCopies(parsed)
-                      }}
-                      aria-label="Number of copies"
-                      className="w-10 bg-transparent text-center text-xs font-bold text-[#141413] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSafeCopies(layout.activeCopies + 1)}
-                      disabled={layout.activeCopies >= layout.maxCopies}
-                      aria-label="Increase copies"
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#141413] shadow-xs transition-colors hover:text-[#091DBD] disabled:opacity-40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Black Stroke Toggle */}
+                {/* Manual Stepper */}
+                <div className="inline-flex items-center rounded-full border border-[#e0e4f8] bg-[#f4f5fb] p-0.5">
                   <button
                     type="button"
-                    onClick={() => setBlackBorder((prev) => !prev)}
-                    aria-pressed={blackBorder}
-                    className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
-                      blackBorder
-                        ? 'border-[#141413] bg-[#141413] text-white'
-                        : 'border-[#e0e4f8] bg-white text-[#5a5a6a]',
-                    )}
-                    title="Toggle black border"
+                    onClick={() => setSafeCopies(layout.activeCopies - 1)}
+                    disabled={layout.activeCopies <= 1}
+                    aria-label="Decrease copies"
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#141413] shadow-2xs transition-colors hover:text-[#091DBD] disabled:opacity-40"
                   >
-                    <Square className="h-3.5 w-3.5" />
-                    Border
+                    <Minus className="h-3.5 w-3.5" />
                   </button>
-
-                  {/* Dashed Cutting Guide Lines Toggle */}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={layout.maxCopies}
+                    value={layout.activeCopies}
+                    onChange={(e) => {
+                      const parsed = parseInt(e.target.value, 10)
+                      if (!Number.isNaN(parsed)) setSafeCopies(parsed)
+                    }}
+                    aria-label="Number of copies"
+                    className="w-9 bg-transparent text-center text-xs font-bold tabular-nums text-[#141413] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
                   <button
                     type="button"
-                    onClick={() => setCutLines((prev) => !prev)}
-                    aria-pressed={cutLines}
-                    className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
-                      cutLines
-                        ? 'border-[#091DBD] bg-[#091DBD] text-white'
-                        : 'border-[#e0e4f8] bg-white text-[#5a5a6a]',
-                    )}
-                    title="Toggle dashed cutting lines around selected photos"
+                    onClick={() => setSafeCopies(layout.activeCopies + 1)}
+                    disabled={layout.activeCopies >= layout.maxCopies}
+                    aria-label="Increase copies"
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#141413] shadow-2xs transition-colors hover:text-[#091DBD] disabled:opacity-40"
                   >
-                    <Scissors className="h-3.5 w-3.5" />
-                    Cut Lines
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              </div>
+
+              {/* Border & Cut Lines Pill Switches */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBlackBorder((prev) => !prev)}
+                  aria-pressed={blackBorder}
+                  className={cn(
+                    'inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
+                    blackBorder
+                      ? 'border-[#141413] bg-[#141413] text-white'
+                      : 'border-[#e0e4f8] bg-[#f4f5fb] text-[#5a5a6a]',
+                  )}
+                  title="Toggle black border"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Border {blackBorder ? 'ON' : 'OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCutLines((prev) => !prev)}
+                  aria-pressed={cutLines}
+                  className={cn(
+                    'inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
+                    cutLines
+                      ? 'border-[#091DBD] bg-[#091DBD] text-white'
+                      : 'border-[#e0e4f8] bg-[#f4f5fb] text-[#5a5a6a]',
+                  )}
+                  title="Toggle dashed cutting lines around selected photos"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  Cut Lines {cutLines ? 'ON' : 'OFF'}
+                </button>
               </div>
             </div>
           </div>
@@ -517,7 +493,7 @@ export function PassportSheetEditor({
         </aside>
 
         {/* Live True-Scale Paper Preview Stage */}
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-4 sm:p-6 lg:col-span-7 lg:p-8 xl:col-span-8">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-3.5 sm:p-6 lg:col-span-7 lg:p-8 xl:col-span-8">
           <div
             ref={stageRef}
             className="flex min-h-[220px] w-full flex-1 items-center justify-center overflow-hidden"
@@ -596,23 +572,22 @@ export function PassportSheetEditor({
               )
             })()}
           </div>
-          <p className="mt-2.5 shrink-0 text-center text-xs font-medium text-[#5a5a6a]">
+          <p className="mt-2 shrink-0 text-center text-[11px] font-medium tabular-nums text-[#5a5a6a]">
             {paper === 'a4' ? 'A4' : paper === 'a5' ? 'A5' : '4×6 in'} · {photoSpec.widthMM}×
-            {photoSpec.heightMM} mm · {blackBorder ? 'Border ON' : 'Border OFF'} ·{' '}
-            {cutLines ? 'Cut Lines ON' : 'Cut Lines OFF'}
+            {photoSpec.heightMM} mm · {layout.activeCopies} pcs
           </p>
         </div>
       </div>
 
       {/* Mobile & Tablet Footer Actions (< lg) */}
-      <div className="border-t border-[#e8eaf6] bg-white px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3 lg:hidden">
+      <div className="border-t border-[#e8eaf6] bg-white/95 px-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur lg:hidden">
         <div className="mx-auto flex w-full max-w-xl gap-2">
           <Button
             type="button"
             variant="outline"
             disabled={busy !== null}
             onClick={handlePrint}
-            className="h-12 flex-1 rounded-full text-sm font-semibold"
+            className="h-11 flex-1 rounded-full text-xs font-semibold sm:text-sm"
           >
             {busy === 'print' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -626,7 +601,7 @@ export function PassportSheetEditor({
             variant="outline"
             disabled={busy !== null}
             onClick={handleShare}
-            className="h-12 flex-1 rounded-full text-sm font-semibold"
+            className="h-11 flex-1 rounded-full text-xs font-semibold sm:text-sm"
           >
             {busy === 'share' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -639,7 +614,7 @@ export function PassportSheetEditor({
             type="button"
             disabled={busy !== null}
             onClick={handleDownloadPdf}
-            className="h-12 flex-[1.7] rounded-full text-sm font-semibold"
+            className="h-11 flex-[1.6] rounded-full text-xs font-semibold sm:text-sm"
           >
             {busy === 'download' ? (
               <Loader2 className="h-4 w-4 animate-spin" />

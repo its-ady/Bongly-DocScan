@@ -30,7 +30,7 @@ import {
   type PdfCompressStage,
 } from '@/lib/pdf-compress'
 import { friendlyPdfError, isAbortError } from '@/lib/pdfjs'
-import { printPdfBlob, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import { baseName } from '@/lib/tool-image-engine'
 import { cn } from '@/lib/utils'
 
@@ -92,11 +92,11 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
 
       const filename =
         output.method === 'original'
-          ? file.name
+          ? `${safeFileName(baseName(file.name, 'Doc'), 'Doc', 24)}.pdf`
           : prefixedToolFilename(
               customerName,
-              baseName(file.name, 'document'),
-              'compressed',
+              baseName(file.name, 'Doc'),
+              'Min',
               'pdf',
             )
 

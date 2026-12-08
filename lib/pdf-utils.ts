@@ -240,13 +240,26 @@ export async function buildOthersPdf(
   return toPdfBlob(bytes)
 }
 
-export function safeFileName(name: string): string {
-  return (name || 'Customer').replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').trim() || 'Customer'
+/**
+ * Produces a short, portal-safe ASCII filename segment (A-Z, a-z, 0-9, _, -),
+ * converting spaces to underscores and capping length so strict government
+ * portals never reject uploads for spaces, special characters, or long names.
+ */
+export function safeFileName(name: string, fallback = 'Customer', maxLen = 20): string {
+  const cleaned = (name || '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .replace(/_+/g, '_')
+    .replace(/^[_-]+|[_-]+$/g, '')
+    .slice(0, maxLen)
+    .replace(/[_-]+$/g, '')
+  return cleaned || fallback
 }
 
 export function pdfFileName(customerName: string, id: DocId): string {
   const safeName = safeFileName(customerName)
-  if (id === 'others') return `${safeName}_Others Docs.pdf`
+  if (id === 'others') return `${safeName}_Others.pdf`
   const label = getDocConfig(id).name.split(' ')[0]
   return `${safeName}_${label}.pdf`
 }

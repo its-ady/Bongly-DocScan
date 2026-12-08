@@ -963,54 +963,77 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
   }
 
   return (
-    <main className="fixed inset-0 z-50 flex flex-col bg-black">
-      {/* Header */}
-      <header className="flex items-center justify-between px-4 py-3 text-white">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => {
-            stopCamera()
-            onExit()
-          }}
-          className="text-white hover:bg-white/10 hover:text-white"
-          aria-label="Close scanner"
-        >
-          <X className="h-6 w-6" />
-        </Button>
-        <div className="flex min-w-0 flex-1 flex-col items-center text-center">
-          <p className="text-sm font-semibold">{t.docNames[docId]}</p>
-          {phase !== 'done' && (
-            <p className="text-xs text-white/70">{stepText}</p>
-          )}
-          {phase === 'crop' && docId === 'image-tools' && (
-            <div className="mt-3 flex w-full max-w-md items-center gap-2">
-              <label className="sr-only" htmlFor="crop-preset">Crop size</label>
-              <select
-                id="crop-preset"
-                value={cropPreset.label}
-                onChange={(e) =>
-                  handleCropPresetChange(
-                    CROP_PRESETS.find((preset) => preset.label === e.target.value) ?? CROP_PRESETS[0],
-                  )
-                }
-                className="min-w-0 flex-1 rounded-full border border-white/20 bg-black/70 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur sm:text-sm"
-              >
-                {CROP_PRESETS.map((preset) => <option key={preset.label} value={preset.label}>{preset.label}</option>)}
-              </select>
-              <label className="sr-only" htmlFor="output-format">Output format</label>
-              <select
-                id="output-format"
-                value={outputFormat.label}
-                onChange={(e) => setOutputFormat(OUTPUT_FORMATS.find((format) => format.label === e.target.value) ?? OUTPUT_FORMATS[0])}
-                className="w-20 rounded-full border border-white/20 bg-black/70 px-3 py-2 text-xs font-semibold text-white backdrop-blur sm:w-24 sm:text-sm"
-              >
-                {OUTPUT_FORMATS.map((format) => <option key={format.label} value={format.label}>{format.label}</option>)}
-              </select>
-            </div>
-          )}
+    <main className="fixed inset-0 z-50 flex flex-col bg-[#0e1018]">
+      {/* Studio Header */}
+      <header className="border-b border-white/10 bg-[#0e1018]/95 px-3.5 py-2.5 text-white backdrop-blur sm:px-5 sm:py-3">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              stopCamera()
+              onExit()
+            }}
+            className="h-9 w-9 shrink-0 rounded-full bg-white/10 text-white hover:bg-white/20 hover:text-white"
+            aria-label="Close scanner"
+          >
+            <X className="h-5 w-5" />
+          </Button>
+          <div className="flex min-w-0 flex-1 flex-col items-center text-center">
+            <p className="truncate text-sm font-bold tracking-tight sm:text-base">
+              {t.docNames[docId]}
+            </p>
+            {phase !== 'done' && (
+              <p className="text-[11px] font-medium text-white/65">{stepText}</p>
+            )}
+          </div>
+          <div className="w-9 shrink-0" />
         </div>
-        <div className="w-10" />
+
+        {phase === 'crop' && docId === 'image-tools' && (
+          <div className="mx-auto mt-2.5 flex w-full max-w-md items-center gap-2">
+            <label className="sr-only" htmlFor="crop-preset">
+              Crop size
+            </label>
+            <select
+              id="crop-preset"
+              value={cropPreset.label}
+              onChange={(e) =>
+                handleCropPresetChange(
+                  CROP_PRESETS.find((preset) => preset.label === e.target.value) ??
+                    CROP_PRESETS[0],
+                )
+              }
+              className="h-9 min-w-0 flex-1 rounded-full border border-white/15 bg-[#191d2b] px-3.5 text-xs font-semibold text-white outline-none focus:border-[#091DBD] sm:text-sm"
+            >
+              {CROP_PRESETS.map((preset) => (
+                <option key={preset.label} value={preset.label} className="bg-[#191d2b] text-white">
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="output-format">
+              Output format
+            </label>
+            <select
+              id="output-format"
+              value={outputFormat.label}
+              onChange={(e) =>
+                setOutputFormat(
+                  OUTPUT_FORMATS.find((format) => format.label === e.target.value) ??
+                    OUTPUT_FORMATS[0],
+                )
+              }
+              className="h-9 w-20 rounded-full border border-white/15 bg-[#191d2b] px-3 text-xs font-semibold text-white outline-none focus:border-[#091DBD] sm:w-24 sm:text-sm"
+            >
+              {OUTPUT_FORMATS.map((format) => (
+                <option key={format.label} value={format.label} className="bg-[#191d2b] text-white">
+                  {format.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </header>
 
       {/* Body */}
@@ -1127,17 +1150,20 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 liveQuadRef.current = q
               }}
             />
-            {/* Pro crop quick-action toolbar (Auto-Detect, Full Frame, Rotate, Color Enhance) */}
-            <div className="absolute right-3 top-3 z-20 flex flex-col gap-2">
+            {/* Floating Studio Quick-Action Stack (Auto, Full, Rotate, Enhance) */}
+            <div className="absolute right-2.5 top-3 z-20 flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#0e1018]/70 p-1.5 backdrop-blur-md sm:right-4">
               <button
                 type="button"
                 onClick={autoDetectCrop}
                 disabled={processing}
                 aria-label="Auto detect edges"
                 title="Auto Detect"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur transition-colors hover:bg-[#091DBD] disabled:opacity-50"
+                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
               >
-                <Scan className="h-5 w-5" />
+                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
+                  <Scan className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-medium text-white/80">Auto</span>
               </button>
               <button
                 type="button"
@@ -1145,9 +1171,12 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 disabled={processing}
                 aria-label="Select full image"
                 title="Full Image"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur transition-colors hover:bg-[#091DBD] disabled:opacity-50"
+                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
               >
-                <Maximize2 className="h-4 w-4" />
+                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
+                  <Maximize2 className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-medium text-white/80">Full</span>
               </button>
               <button
                 type="button"
@@ -1155,9 +1184,12 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 disabled={processing}
                 aria-label="Rotate 90 degrees"
                 title="Rotate 90°"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur transition-colors hover:bg-[#091DBD] disabled:opacity-50"
+                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
               >
-                <RotateCw className="h-5 w-5" />
+                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
+                  <RotateCw className="h-4 w-4" />
+                </span>
+                <span className="text-[10px] font-medium text-white/80">Rotate</span>
               </button>
               <button
                 type="button"
@@ -1166,13 +1198,24 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 aria-label="Auto color enhance"
                 title="Color Enhance"
                 aria-pressed={enhanced}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur transition-colors disabled:opacity-50 ${
-                  enhanced
-                    ? 'border-[#029E76] bg-[#029E76] text-white'
-                    : 'border-white/15 bg-black/65 text-white hover:bg-[#091DBD]'
-                }`}
+                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
               >
-                <Sparkles className="h-5 w-5" />
+                <span
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                    enhanced
+                      ? 'border-[#029E76] bg-[#029E76] text-white'
+                      : 'border-white/15 bg-white/10 text-white group-hover:bg-[#091DBD]'
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <span
+                  className={`text-[10px] font-medium ${
+                    enhanced ? 'text-[#4adeb4]' : 'text-white/80'
+                  }`}
+                >
+                  Enhance
+                </span>
               </button>
             </div>
           </>
@@ -1189,12 +1232,12 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
         )}
 
         {phase === 'preview' && previewSrc && (
-          <div className="relative flex h-full w-full items-center justify-center bg-black p-4">
+          <div className="relative flex h-full w-full items-center justify-center bg-[#0e1018] p-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewSrc}
               alt="Straightened document preview"
-              className="max-h-full max-w-full rounded-md object-contain shadow-lg"
+              className="max-h-full max-w-full rounded-lg object-contain shadow-xl"
             />
             <button
               type="button"
@@ -1237,7 +1280,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
       </div>
 
       {/* Controls */}
-      <footer className="px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
+      <footer className="border-t border-white/10 bg-[#0e1018]/95 px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3.5">
         {phase === 'camera' && (
           <>
             <input
@@ -1256,9 +1299,9 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                   onClick={() => fileInputRef.current?.click()}
                   disabled={processing}
                   aria-label="Select from gallery"
-                  className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white/40 bg-white/10 text-white hover:bg-white/20 disabled:opacity-50 transition-colors"
+                  className="flex h-15 w-15 items-center justify-center rounded-full border-2 border-white/35 bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-50"
                 >
-                  <ImageIcon className="h-7 w-7" />
+                  <ImageIcon className="h-6 w-6" />
                 </button>
                 <button
                   onClick={capture}
@@ -1280,8 +1323,8 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
         )}
 
         {phase === 'crop' && (
-          <div className="mx-auto flex w-full max-w-md flex-col gap-3">
-            <p className="text-center text-xs text-white/70">
+          <div className="mx-auto flex w-full max-w-md flex-col gap-2.5">
+            <p className="text-center text-xs text-white/65">
               {t.cropGuide}
             </p>
             <div className="flex gap-3">
@@ -1289,20 +1332,20 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 variant="secondary"
                 onClick={retake}
                 disabled={processing}
-                className="h-12 flex-1 rounded-full"
+                className="h-11 flex-1 rounded-full font-semibold"
               >
-                <RotateCcw className="h-5 w-5" />
+                <RotateCcw className="h-4 w-4" />
                 {t.retake}
               </Button>
               <Button
                 onClick={processCrop}
                 disabled={processing}
-                className="h-12 flex-1 rounded-full"
+                className="h-11 flex-1 rounded-full font-semibold"
               >
                 {processing ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Check className="h-5 w-5" />
+                  <Check className="h-4 w-4" />
                 )}
                 {docId === 'image-tools' ? 'Crop' : 'Next'}
               </Button>
@@ -1311,8 +1354,8 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
         )}
 
         {phase === 'preview' && (
-          <div className="mx-auto flex w-full max-w-md flex-col gap-3">
-            <p className="text-center text-xs text-white/70">
+          <div className="mx-auto flex w-full max-w-md flex-col gap-2.5">
+            <p className="text-center text-xs text-white/65">
               {t.previewGuide}
             </p>
             <div className="flex gap-3">
@@ -1320,17 +1363,17 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
                 variant="secondary"
                 onClick={editCrop}
                 disabled={processing}
-                className="h-12 flex-1"
+                className="h-11 flex-1 rounded-full font-semibold"
               >
-                <RotateCcw className="h-5 w-5" />
+                <RotateCcw className="h-4 w-4" />
                 Adjust
               </Button>
               <Button
                 onClick={acceptPreview}
                 disabled={processing}
-                className="h-12 flex-1"
+                className="h-11 flex-1 rounded-full font-semibold"
               >
-                <Check className="h-5 w-5" />
+                <Check className="h-4 w-4" />
                 {sideIndex >= config.sides.length - 1 ? 'Done' : 'Next side'}
               </Button>
             </div>

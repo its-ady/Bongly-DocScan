@@ -30,7 +30,7 @@ import { ToolErrorBanner, prefixedToolFilename } from '@/components/tools/tool-s
 import { ToolCropModal } from '@/components/tools/tool-crop-modal'
 import { formatBytes } from '@/lib/i18n'
 import { compressPdf } from '@/lib/pdf-compress'
-import { printPdfBlob, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import {
   canvasToBlob,
   drawToCanvas,
@@ -207,7 +207,7 @@ export function ImageToPdfTool({
   const displayH = A4_H * displayScale
   const pageImages = images.filter((img) => img.page === currentPage)
   const usedPages = new Set(images.map((img) => img.page)).size
-  const defaultFilename = prefixedToolFilename(customerName, 'images', 'A4', 'pdf').replace(
+  const defaultFilename = prefixedToolFilename(customerName, 'Image', 'Doc', 'pdf').replace(
     /\.pdf$/i,
     '',
   )
@@ -537,7 +537,7 @@ export function ImageToPdfTool({
     for (const pageIndex of pageIndexes) {
       const page = doc.addPage([A4_W, A4_H])
       for (const img of images.filter((i) => i.page === pageIndex)) {
-        setStatusText(`Photo ${++done} of ${images.length}...`)
+        setStatusText(`Image ${++done} of ${images.length}...`)
         await nextTick()
 
         const loaded = await loadImageFile(img.file)
@@ -589,14 +589,10 @@ export function ImageToPdfTool({
       finalBlob = compressed.blob
     }
 
-    const sanitizedCustom = customFilename
-      .trim()
-      .replace(/\.pdf$/i, '')
-      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
-      .trim()
+    const sanitizedCustom = safeFileName(customFilename.replace(/\.pdf$/i, ''), '', 28)
     const filename = sanitizedCustom
       ? `${sanitizedCustom}.pdf`
-      : prefixedToolFilename(customerName, 'images', 'A4', 'pdf')
+      : prefixedToolFilename(customerName, 'Image', 'Doc', 'pdf')
     return { blob: finalBlob, filename }
   }
 
@@ -661,7 +657,7 @@ export function ImageToPdfTool({
             className="border-[#091DBD]/35 text-[#091DBD]"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Photos
+            Add Images
           </Button>
           <Button
             type="button"
@@ -850,7 +846,7 @@ export function ImageToPdfTool({
                 <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#091DBD]/10 text-[#091DBD]">
                   <Plus className="h-7 w-7" />
                 </div>
-                <p className="text-sm font-bold text-[#141413]">Tap to add photos</p>
+                <p className="text-sm font-bold text-[#141413]">Tap to add images</p>
                 <p className="text-xs text-[#5a5a6a]">Select one or multiple images</p>
               </button>
             )}
@@ -913,7 +909,7 @@ export function ImageToPdfTool({
                   {isSelected && (
                     <button
                       type="button"
-                      aria-label="Resize photo"
+                      aria-label="Resize image"
                       onPointerDown={(e) => onPointerDownImage(e, img.id, 'resize')}
                       className="absolute -bottom-4 -right-4 z-50 flex h-9 w-9 cursor-se-resize touch-none items-center justify-center rounded-full border-2 border-white bg-[#091DBD] text-white shadow-md active:scale-110"
                     >
@@ -928,8 +924,8 @@ export function ImageToPdfTool({
 
         <p className="text-center text-xs text-[#5a5a6a]">
           {images.length === 0
-            ? 'Add photos to arrange on A4 pages.'
-            : `${images.length} photo${images.length > 1 ? 's' : ''} · ${usedPages} page${usedPages > 1 ? 's' : ''}. Drag to move, corner to resize.`}
+            ? 'Add images to arrange on A4 pages.'
+            : `${images.length} image${images.length > 1 ? 's' : ''} · ${usedPages} page${usedPages > 1 ? 's' : ''}. Drag to move, corner to resize.`}
         </p>
       </div>
 
@@ -1152,7 +1148,7 @@ export function ImageToPdfTool({
               }),
             )
             closeCropModal()
-            toast.success('Photo cropped!')
+            toast.success('Image cropped!')
           }}
         />
       )}
