@@ -33,6 +33,15 @@ export function ServiceWorkerRegister() {
 
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') return
 
+    let reloaded = false
+    const hadController = Boolean(navigator.serviceWorker.controller)
+    const onControllerChange = () => {
+      if (!hadController || reloaded) return
+      reloaded = true
+      window.location.reload()
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange)
+
     const register = async () => {
       try {
         const registration = await navigator.serviceWorker.register('/sw.js', {
@@ -51,7 +60,10 @@ export function ServiceWorkerRegister() {
       window.addEventListener('load', register, { once: true })
     }
 
-    return () => window.removeEventListener('load', register)
+    return () => {
+      window.removeEventListener('load', register)
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange)
+    }
   }, [])
 
   return null
