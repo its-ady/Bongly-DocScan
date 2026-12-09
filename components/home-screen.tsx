@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Printer,
   Scan,
   Settings,
   Trash2,
@@ -213,6 +214,70 @@ export function HomeScreen({
                   </span>
                 </button>
               </div>
+
+              {/* Flagship Print Studio Button — Full-Width Blue Outline */}
+              <button
+                type="button"
+                onClick={() => onOpenTool('id-print-studio')}
+                className="group relative mt-2.5 flex w-full items-center justify-between gap-3 overflow-hidden rounded-full border-[1.5px] border-[#091DBD] bg-[linear-gradient(95deg,#f3f6ff_0%,#FFFFFF_52%,#edf1ff_100%)] px-3.5 py-2.5 text-left shadow-[0_6px_22px_rgba(9,29,189,0.11)] ring-1 ring-inset ring-[#091DBD]/10 transition-all duration-200 hover:bg-[linear-gradient(95deg,#eaf0ff_0%,#FFFFFF_50%,#e3eaff_100%)] hover:shadow-[0_10px_28px_rgba(9,29,189,0.18)] active:scale-[0.99] sm:px-4 sm:py-3"
+              >
+                {/* Subtle precision ruler ticks accent on right edge */}
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-10 top-1/2 h-14 w-28 -translate-y-1/2 text-[#091DBD] opacity-[0.07] transition-opacity duration-200 group-hover:opacity-[0.12]"
+                  viewBox="0 0 112 56"
+                  fill="none"
+                >
+                  <path
+                    d="M8 10H104M8 46H104M16 10V18M28 10V15M40 10V18M52 10V15M64 10V18M76 10V15M88 10V18M100 10V15M16 46V38M28 46V41M40 46V38M52 46V41M64 46V38M76 46V41M88 46V38M100 46V41"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                  <rect
+                    x="24"
+                    y="21"
+                    width="28"
+                    height="14"
+                    rx="2"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeDasharray="3 2"
+                  />
+                  <rect
+                    x="58"
+                    y="21"
+                    width="28"
+                    height="14"
+                    rx="2"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeDasharray="3 2"
+                  />
+                </svg>
+
+                <div className="relative flex min-w-0 items-center gap-3">
+                  {/* Dashed precision cut-mark halo around Printer icon */}
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-dashed border-[#091DBD]/45 p-0.5 transition-transform duration-200 group-hover:scale-105 group-hover:border-[#091DBD]">
+                    <span className="flex h-full w-full items-center justify-center rounded-full bg-[#091DBD]/12 text-[#091DBD]">
+                      <Printer className="h-4.5 w-4.5" aria-hidden="true" />
+                    </span>
+                  </span>
+
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold tracking-tight text-[#091DBD] sm:text-[15px]">
+                      Print Studio
+                    </p>
+                    <p className="truncate text-[11px] font-medium text-[#5a5a6a] sm:text-xs">
+                      ID · Big Aadhaar · Admit · A4 &amp; 4×6
+                    </p>
+                  </div>
+                </div>
+
+                <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#091DBD]/30 bg-white text-[#091DBD] transition-all duration-200 group-hover:translate-x-0.5 group-hover:border-[#091DBD] group-hover:bg-[#091DBD] group-hover:text-white">
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </span>
+              </button>
             </div>
           </div>
 
@@ -224,7 +289,7 @@ export function HomeScreen({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {QUICK_TOOLS.map((tool) => {
+              {QUICK_TOOLS.filter((tool) => tool.id !== 'id-print-studio').map((tool) => {
                 const Icon = tool.icon
                 const stripClass =
                   tool.accent === 'green'

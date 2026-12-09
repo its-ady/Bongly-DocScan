@@ -7,12 +7,18 @@ import {
   FilePlus2,
   FileSignature,
   ImageDown,
+  Printer,
   Upload,
 } from 'lucide-react'
 import { safeFileName } from '@/lib/pdf-utils'
 import { cn } from '@/lib/utils'
 
-export type ToolId = 'image-resizer' | 'pdf-resizer' | 'image-to-pdf' | 'pdf-signer'
+export type ToolId =
+  | 'image-resizer'
+  | 'pdf-resizer'
+  | 'image-to-pdf'
+  | 'pdf-signer'
+  | 'id-print-studio'
 
 export interface ToolMeta {
   id: ToolId
@@ -55,6 +61,14 @@ export const QUICK_TOOLS: ToolMeta[] = [
     title: 'Sign PDF',
     shortTitle: 'Sign PDF',
     desc: 'Signature & quick stamps',
+  },
+  {
+    id: 'id-print-studio',
+    icon: Printer,
+    accent: 'blue',
+    title: 'Print Studio',
+    shortTitle: 'Print Studio',
+    desc: 'Crop & print at exact mm size',
   },
 ]
 

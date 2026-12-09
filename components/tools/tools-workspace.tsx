@@ -41,6 +41,11 @@ const PdfSignerTool = dynamic(
   { loading: () => <ToolSkeleton /> },
 )
 
+const IdPrintStudioTool = dynamic(
+  () => import('@/components/tools/id-print-studio-tool').then((m) => m.IdPrintStudioTool),
+  { loading: () => <ToolSkeleton /> },
+)
+
 interface ToolsWorkspaceProps {
   activeTool: ToolId
   initialPdf?: File
@@ -117,16 +122,22 @@ export function ToolsWorkspace({
             {QUICK_TOOLS.map((tool) => {
               const Icon = tool.icon
               const active = tool.id === activeTool
+              const activeAccentClass =
+                tool.accent === 'green'
+                  ? 'border-[#029E76] bg-[#029E76]/10 text-[#016b50]'
+                  : tool.accent === 'orange'
+                    ? 'border-[#DB7532] bg-[#DB7532]/10 text-[#DB7532]'
+                    : 'border-[#091DBD] bg-[#091DBD]/10 text-[#091DBD]'
               return (
                 <button
                   key={tool.id}
                   type="button"
                   onClick={() => onChangeTool(tool.id)}
                   className={cn(
-                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold whitespace-nowrap transition-all',
+                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-all',
                     active
-                      ? 'bg-[#091DBD] text-white shadow-xs'
-                      : 'bg-[#f4f5fb] text-[#5a5a6a] hover:bg-[#e8ecfb] hover:text-[#141413]',
+                      ? activeAccentClass
+                      : 'border-transparent bg-[#f4f5fb] text-[#5a5a6a] hover:border-[#d8dff5] hover:bg-white hover:text-[#141413]',
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -151,6 +162,9 @@ export function ToolsWorkspace({
         )}
         {activeTool === 'pdf-signer' && (
           <PdfSignerTool customerName={customerName} initialPdf={initialPdf} />
+        )}
+        {activeTool === 'id-print-studio' && (
+          <IdPrintStudioTool customerName={customerName} />
         )}
       </div>
     </main>

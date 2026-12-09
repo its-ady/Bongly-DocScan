@@ -1,4 +1,4 @@
-const CACHE = 'bongly-docscan-v30'
+const CACHE = 'bongly-docscan-v35'
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -64,21 +64,19 @@ self.addEventListener('fetch', (event) => {
 
   if (isStaticAsset(url)) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => cacheResponse(request, response))
-          .catch(() => {
-            if (cached) return cached
-            if (request.destination === 'image') {
-              return caches.match('/logo.png')
-            }
-            return new Response('Offline', {
-              status: 503,
-              statusText: 'Service Unavailable',
-            })
+      fetch(request)
+        .then((response) => cacheResponse(request, response))
+        .catch(async () => {
+          const cached = await caches.match(request)
+          if (cached) return cached
+          if (request.destination === 'image') {
+            return caches.match('/logo.png')
+          }
+          return new Response('Offline', {
+            status: 503,
+            statusText: 'Service Unavailable',
           })
-        return cached || networkFetch
-      }),
+        }),
     )
     return
   }
