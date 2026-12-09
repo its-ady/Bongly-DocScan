@@ -708,7 +708,7 @@ export function ImageToPdfTool({
                 size="sm"
                 variant="outline"
                 onClick={deleteSelected}
-                className="border-[#DB7532]/40 text-[#DB7532] hover:bg-[#DB7532] hover:text-white"
+                className="border-red-600/40 text-red-600 hover:bg-red-600 hover:text-white"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete
@@ -783,7 +783,7 @@ export function ImageToPdfTool({
                 size="xs"
                 variant="ghost"
                 onClick={deletePage}
-                className="text-[#DB7532] hover:bg-[#DB7532]/10"
+                className="text-red-600 hover:bg-red-50 hover:text-red-700"
               >
                 <Trash2 className="h-3 w-3" />
                 Del Page

@@ -1076,7 +1076,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
                       onClick={() => removeItem(item.id)}
                       aria-label={`Remove ${item.file.name}`}
                       title="Remove"
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-[#5a5a6a] transition-colors hover:bg-white hover:text-[#DB7532]"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-red-600 transition-colors hover:bg-red-50 hover:text-red-700"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

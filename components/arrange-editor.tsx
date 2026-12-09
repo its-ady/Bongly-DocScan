@@ -242,7 +242,7 @@ export function ArrangeEditor({
               <Button
                 size="sm"
                 variant="outline"
-                className="rounded-full"
+                className="rounded-full border-red-600/40 text-red-600 hover:bg-red-600 hover:text-white"
                 onClick={removeSelected}
               >
                 <Trash2 data-icon="inline-start" />
@@ -254,7 +254,7 @@ export function ArrangeEditor({
             <Button
               size="sm"
               variant="ghost"
-              className="rounded-full text-[#DB7532] hover:bg-[#DB7532]/10 hover:text-[#DB7532]"
+              className="rounded-full text-red-600 hover:bg-red-50 hover:text-red-700"
               onClick={() => setConfirmClearOpen(true)}
             >
               <X data-icon="inline-start" />

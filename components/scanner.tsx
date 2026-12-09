@@ -1139,86 +1139,16 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
         )}
 
         {phase === 'crop' && displaySrc && cropQuad && (
-          <>
-            <CropEditor
-              src={displaySrc}
-              initialQuad={cropQuad}
-              lockedAspectRatio={docId === 'image-tools' ? cropPreset.ratio : undefined}
-              rectangular={docId === 'image-tools'}
-              presetLabel={docId === 'image-tools' && cropPreset.ratio ? cropPreset.label : undefined}
-              onChange={(q) => {
-                liveQuadRef.current = q
-              }}
-            />
-            {/* Floating Studio Quick-Action Stack (Auto, Full, Rotate, Enhance) */}
-            <div className="absolute right-2.5 top-3 z-20 flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#0e1018]/70 p-1.5 backdrop-blur-md sm:right-4">
-              <button
-                type="button"
-                onClick={autoDetectCrop}
-                disabled={processing}
-                aria-label="Auto detect edges"
-                title="Auto Detect"
-                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
-                  <Scan className="h-4 w-4" />
-                </span>
-                <span className="text-[10px] font-medium text-white/80">Auto</span>
-              </button>
-              <button
-                type="button"
-                onClick={expandFullCrop}
-                disabled={processing}
-                aria-label="Select full image"
-                title="Full Image"
-                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
-                  <Maximize2 className="h-4 w-4" />
-                </span>
-                <span className="text-[10px] font-medium text-white/80">Full</span>
-              </button>
-              <button
-                type="button"
-                onClick={rotate}
-                disabled={processing}
-                aria-label="Rotate 90 degrees"
-                title="Rotate 90°"
-                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition-colors group-hover:bg-[#091DBD]">
-                  <RotateCw className="h-4 w-4" />
-                </span>
-                <span className="text-[10px] font-medium text-white/80">Rotate</span>
-              </button>
-              <button
-                type="button"
-                onClick={toggleEnhance}
-                disabled={processing}
-                aria-label="Auto color enhance"
-                title="Color Enhance"
-                aria-pressed={enhanced}
-                className="group flex flex-col items-center gap-0.5 rounded-full px-1 py-1 text-white transition-colors disabled:opacity-50"
-              >
-                <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
-                    enhanced
-                      ? 'border-[#029E76] bg-[#029E76] text-white'
-                      : 'border-white/15 bg-white/10 text-white group-hover:bg-[#091DBD]'
-                  }`}
-                >
-                  <Sparkles className="h-4 w-4" />
-                </span>
-                <span
-                  className={`text-[10px] font-medium ${
-                    enhanced ? 'text-[#4adeb4]' : 'text-white/80'
-                  }`}
-                >
-                  Enhance
-                </span>
-              </button>
-            </div>
-          </>
+          <CropEditor
+            src={displaySrc}
+            initialQuad={cropQuad}
+            lockedAspectRatio={docId === 'image-tools' ? cropPreset.ratio : undefined}
+            rectangular={docId === 'image-tools'}
+            presetLabel={docId === 'image-tools' && cropPreset.ratio ? cropPreset.label : undefined}
+            onChange={(q) => {
+              liveQuadRef.current = q
+            }}
+          />
         )}
 
         {phase === 'arrange' && (
@@ -1324,9 +1254,58 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
 
         {phase === 'crop' && (
           <div className="mx-auto flex w-full max-w-md flex-col gap-2.5">
-            <p className="text-center text-xs text-white/65">
-              {t.cropGuide}
-            </p>
+            {/* Fixed single-row Quick-Action bar (zero image overlap on mobile) */}
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={autoDetectCrop}
+                disabled={processing}
+                aria-label="Auto detect edges"
+                title="Auto Detect"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
+              >
+                <Scan className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Auto</span>
+              </button>
+              <button
+                type="button"
+                onClick={expandFullCrop}
+                disabled={processing}
+                aria-label="Select full image"
+                title="Full Image"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
+              >
+                <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Full</span>
+              </button>
+              <button
+                type="button"
+                onClick={rotate}
+                disabled={processing}
+                aria-label="Rotate 90 degrees"
+                title="Rotate 90°"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
+              >
+                <RotateCw className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Rotate</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleEnhance}
+                disabled={processing}
+                aria-label="Auto color enhance"
+                title="Color Enhance"
+                aria-pressed={enhanced}
+                className={`inline-flex h-9 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs ${
+                  enhanced
+                    ? 'border-[#029E76] bg-[#029E76] text-white'
+                    : 'border-white/15 bg-white/10 text-white hover:bg-[#091DBD]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Enhance</span>
+              </button>
+            </div>
             <div className="flex gap-3">
               <Button
                 variant="secondary"

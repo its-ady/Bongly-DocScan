@@ -35,7 +35,7 @@ export const QUICK_TOOLS: ToolMeta[] = [
   {
     id: 'pdf-resizer',
     icon: FileDown,
-    accent: 'orange',
+    accent: 'blue',
     title: 'PDF Resizer',
     shortTitle: 'Resize PDF',
     desc: 'Compress PDF to KB/MB',
@@ -51,7 +51,7 @@ export const QUICK_TOOLS: ToolMeta[] = [
   {
     id: 'pdf-signer',
     icon: FileSignature,
-    accent: 'blue',
+    accent: 'orange',
     title: 'Sign PDF',
     shortTitle: 'Sign PDF',
     desc: 'Signature & quick stamps',

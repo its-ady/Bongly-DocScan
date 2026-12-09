@@ -53,7 +53,7 @@ export function ConfirmDialog({
           <div
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
               destructive
-                ? 'bg-[#DB7532]/15 text-[#DB7532]'
+                ? 'bg-red-600/12 text-red-600'
                 : 'bg-[#091DBD]/10 text-[#091DBD]'
             }`}
           >
@@ -88,7 +88,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             className={
               destructive
-                ? 'h-10 rounded-full bg-[#DB7532] px-5 text-white hover:bg-[#DB7532]/90'
+                ? 'h-10 rounded-full bg-red-600 px-5 text-white hover:bg-red-700'
                 : 'h-10 rounded-full px-5'
             }
           >

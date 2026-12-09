@@ -5,13 +5,13 @@ import {
   ArrowLeft,
   Check,
   Download,
-  HardDrive,
   Sparkles,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { FolderTabHeader } from '@/components/ui/folder-tab'
 import { Progress } from '@/components/ui/progress'
 import { useSession, type CustomerSession } from '@/lib/session-store'
 import { useBackButton } from '@/lib/use-back-button'
@@ -103,7 +103,9 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           {/* Left Column: Auto-Enhance + Install + Storage Meter */}
           <div className="space-y-5">
             {/* Auto-Enhance Default (Color-Only) */}
-            <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
+            <section className="flex flex-col">
+              <FolderTabHeader label={t.autoEnhanceTitle} colorHex="#029E76" />
+              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#029E76]/15 text-[#029E76]">
@@ -136,6 +138,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   />
                 </button>
               </div>
+              </div>
             </section>
 
             {/* Install App Card (if supported) */}
@@ -158,90 +161,90 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             )}
 
             {/* Saved Customer Sessions & Live Storage Meter */}
-            <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#091DBD]/10 text-[#091DBD]">
-                    <HardDrive className="h-5 w-5" />
+            <section className="flex flex-col">
+              <FolderTabHeader
+                label={t.storageTitle}
+                colorHex="#5b708b"
+                rightSlot={
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#091DBD] ring-1 ring-[#e0e4f8]">
+                    {recentSessions.length} saved
                   </span>
-                  <div>
-                    <h2 className="text-sm font-bold text-[#141413]">{t.storageTitle}</h2>
-                    <p className="text-xs text-[#5a5a6a]">{t.storageDesc}</p>
+                }
+              />
+              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
+                <p className="text-xs text-[#5a5a6a]">{t.storageDesc}</p>
+
+                {/* Storage Usage Meter */}
+                <div className="mt-3.5 rounded-xl bg-[#f4f5fb] p-3.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#141413]">Device storage used</span>
+                    <span className="font-bold tabular-nums text-[#091DBD]">
+                      {formatBytes(savedScansBytes)}
+                      {deviceQuota?.usage && deviceQuota.usage > savedScansBytes + 512 * 1024
+                        ? ` (${formatBytes(deviceQuota.usage)} total)`
+                        : ''}
+                    </span>
                   </div>
+                  <Progress value={storagePct} className="h-2" />
+                  <p className="mt-1.5 text-[11px] text-[#5a5a6a]">
+                    {recentSessions.length === 0
+                      ? 'No saved customer scans on device.'
+                      : `${recentSessions.length} saved ${recentSessions.length === 1 ? 'customer' : 'customers'} stored offline.`}
+                  </p>
                 </div>
-                <span className="rounded-full bg-[#f4f5fb] px-2.5 py-0.5 text-xs font-bold text-[#091DBD]">
-                  {recentSessions.length}
-                </span>
-              </div>
 
-              {/* Storage Usage Meter */}
-              <div className="mt-4 rounded-xl bg-[#f4f5fb] p-3.5">
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#141413]">Device storage used</span>
-                  <span className="font-bold tabular-nums text-[#091DBD]">
-                    {formatBytes(savedScansBytes)}
-                    {deviceQuota?.usage && deviceQuota.usage > savedScansBytes + 512 * 1024
-                      ? ` (${formatBytes(deviceQuota.usage)} total)`
-                      : ''}
-                  </span>
+                <div className="mt-4 border-t border-dashed border-[#dde2f5] pt-3.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={recentSessions.length === 0}
+                    onClick={() => setConfirmClearAll(true)}
+                    className="h-10 w-full rounded-full border-red-600/40 text-xs font-semibold text-red-600 hover:bg-red-600 hover:text-white"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    {t.clearAllHistory}
+                  </Button>
                 </div>
-                <Progress value={storagePct} className="h-2" />
-                <p className="mt-1.5 text-[11px] text-[#5a5a6a]">
-                  {recentSessions.length === 0
-                    ? 'No saved customer scans on device.'
-                    : `${recentSessions.length} saved ${recentSessions.length === 1 ? 'customer' : 'customers'} stored offline.`}
-                </p>
               </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                disabled={recentSessions.length === 0}
-                onClick={() => setConfirmClearAll(true)}
-                className="mt-3.5 h-10 w-full rounded-full border-[#DB7532]/40 text-xs font-semibold text-[#DB7532] hover:bg-[#DB7532] hover:text-white"
-              >
-                <Trash2 className="h-4 w-4" />
-                {t.clearAllHistory}
-              </Button>
             </section>
           </div>
 
           {/* Right Column: Default Export Size */}
-          <section className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.05)]">
-            <h2 className="mb-1 text-sm font-bold text-[#141413]">
-              {t.defaultExportSize}
-            </h2>
-            <p className="mb-4 text-xs leading-relaxed text-[#5a5a6a]">
-              {t.defaultExportSizeDesc}
-            </p>
+          <section className="flex flex-col">
+            <FolderTabHeader label={t.defaultExportSize} colorHex="#091DBD" />
+            <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
+              <p className="mb-4 text-xs leading-relaxed text-[#5a5a6a]">
+                {t.defaultExportSizeDesc}
+              </p>
 
-            <div className="flex flex-col gap-2.5">
-              {EXPORT_SIZE_OPTIONS.map((option) => {
-                const active = option.value === exportSize
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setExportSize(option.value)}
-                    className={cn(
-                      'flex items-center justify-between rounded-2xl border p-3.5 text-left transition-colors',
-                      active
-                        ? 'border-[#091DBD] bg-[#091DBD]/5 shadow-[0_4px_16px_rgba(9,29,189,0.08)]'
-                        : 'border-[#e0e4f8] bg-[#f4f5fb]/40 hover:border-[#091DBD]/40',
-                    )}
-                  >
-                    <span
+              <div className="flex flex-col gap-2.5">
+                {EXPORT_SIZE_OPTIONS.map((option) => {
+                  const active = option.value === exportSize
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setExportSize(option.value)}
                       className={cn(
-                        'text-sm font-semibold',
-                        active ? 'text-[#091DBD]' : 'text-[#141413]',
+                        'flex items-center justify-between rounded-2xl border p-3.5 text-left transition-colors',
+                        active
+                          ? 'border-[#091DBD] bg-[#091DBD]/5 shadow-[0_4px_16px_rgba(9,29,189,0.08)]'
+                          : 'border-[#e0e4f8] bg-[#f4f5fb]/40 hover:border-[#091DBD]/40',
                       )}
                     >
-                      {t.exportSizeLabels[option.value]}
-                    </span>
-                    {active && <Check className="h-5 w-5 text-[#091DBD]" />}
-                  </button>
-                )
-              })}
+                      <span
+                        className={cn(
+                          'text-sm font-semibold',
+                          active ? 'text-[#091DBD]' : 'text-[#141413]',
+                        )}
+                      >
+                        {t.exportSizeLabels[option.value]}
+                      </span>
+                      {active && <Check className="h-5 w-5 text-[#091DBD]" />}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </section>
         </div>

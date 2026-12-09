@@ -3,9 +3,13 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowLeft,
+  Camera,
   Settings,
   CheckCircle2,
   Download,
+  Eye,
+  Folder,
+  LayoutList,
   CreditCard,
   Vote,
   IdCard,
@@ -28,6 +32,7 @@ import {
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { FolderTabHeader } from '@/components/ui/folder-tab'
 import { PassportSheetEditor } from '@/components/passport-sheet-editor'
 import { QUICK_TOOLS, type ToolId } from '@/components/tools/tool-shared'
 import { useSession } from '@/lib/session-store'
@@ -58,6 +63,57 @@ const DOC_ICONS: Record<DocId, typeof CreditCard> = {
   others: Files,
   'image-tools': ImageIcon,
 }
+
+const DOC_TAB_STYLE: Record<
+  DocId,
+  { tabHex: string; tabBg: string; softBg: string; text: string; border: string }
+> = {
+  aadhaar: {
+    tabHex: '#091DBD',
+    tabBg: 'bg-[#091DBD]',
+    softBg: 'bg-[#091DBD]/10',
+    text: 'text-[#091DBD]',
+    border: 'border-[#091DBD]/25',
+  },
+  voter: {
+    tabHex: '#091DBD',
+    tabBg: 'bg-[#091DBD]',
+    softBg: 'bg-[#091DBD]/10',
+    text: 'text-[#091DBD]',
+    border: 'border-[#091DBD]/25',
+  },
+  pan: {
+    tabHex: '#091DBD',
+    tabBg: 'bg-[#091DBD]',
+    softBg: 'bg-[#091DBD]/10',
+    text: 'text-[#091DBD]',
+    border: 'border-[#091DBD]/25',
+  },
+  ration: {
+    tabHex: '#091DBD',
+    tabBg: 'bg-[#091DBD]',
+    softBg: 'bg-[#091DBD]/10',
+    text: 'text-[#091DBD]',
+    border: 'border-[#091DBD]/25',
+  },
+  others: {
+    tabHex: '#029E76',
+    tabBg: 'bg-[#029E76]',
+    softBg: 'bg-[#029E76]/12',
+    text: 'text-[#016b50]',
+    border: 'border-[#029E76]/30',
+  },
+  'image-tools': {
+    tabHex: '#DB7532',
+    tabBg: 'bg-[#DB7532]',
+    softBg: 'bg-[#DB7532]/12',
+    text: 'text-[#b85a1c]',
+    border: 'border-[#DB7532]/30',
+  },
+}
+
+const CARD_VIEW_KEY = 'bongly_card_view_v1'
+type CardViewMode = 'folder' | 'split'
 
 const COMPACT_SIZE_LABELS: Record<ExportSize, string> = {
   original: 'Best',
@@ -104,6 +160,23 @@ export function DashboardScreen({
   const [toolsSheetOpen, setToolsSheetOpen] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(customerName)
+  const [cardView, setCardView] = useState<CardViewMode>(() => {
+    if (typeof window === 'undefined') return 'folder'
+    try {
+      return localStorage.getItem(CARD_VIEW_KEY) === 'split' ? 'split' : 'folder'
+    } catch {
+      return 'folder'
+    }
+  })
+
+  const updateCardView = (mode: CardViewMode) => {
+    setCardView(mode)
+    try {
+      localStorage.setItem(CARD_VIEW_KEY, mode)
+    } catch {
+      // Ignore storage quota issues
+    }
+  }
 
   useBackButton(previewDocId !== null, () => setPreviewDocId(null))
   useBackButton(passportSheetSrc !== null, () => setPassportSheetSrc(null))
@@ -373,201 +446,598 @@ export function DashboardScreen({
       {/* Main Responsive Workspace */}
       <div className="mx-auto w-full max-w-6xl flex-1 px-3.5 py-4 sm:px-6 sm:py-6">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          {/* Document Cards Area — Clean 2-Column Grid across Mobile, Tablet & Desktop */}
+          {/* Document Cards Area — Option 3 (Folder Tabs) + Option 4 (Horizontal Split) */}
           <div className="lg:col-span-8">
-            <div className="grid grid-cols-2 gap-3 sm:gap-4">
-              {DOC_CONFIGS.map((config) => {
-                const Icon = DOC_ICONS[config.id]
-                const complete = isDocComplete(config, docs[config.id])
-                const data = docs[config.id]
-                const started =
-                  !complete && !!data && config.sides.some((s) => !!data[s])
-                const otherImageCount = data?.images?.length ?? 0
-                const anyCaptured =
-                  config.id === 'others'
-                    ? otherImageCount > 0
-                    : config.id === 'image-tools'
-                      ? Boolean(data?.front || data?.back)
-                      : !!data && config.sides.some((s) => !!data[s])
-                const displayName = t.docNames[config.id]
-                const isDownloading =
-                  busyDocAction?.docId === config.id && busyDocAction.action === 'download'
+            {/* Section Bar with 1-Tap Folder / Split View Switcher */}
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-[#141413]">Documents</h2>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#5a5a6a] shadow-2xs ring-1 ring-[#e0e4f8]">
+                  {completedCount}/{DOC_CONFIGS.length}
+                </span>
+              </div>
 
-                const thumbs: string[] =
-                  config.id === 'others'
-                    ? (data?.images ?? []).slice(0, 2).map((i) => i.src)
-                    : config.id === 'image-tools'
-                      ? ([data?.front ?? data?.back].filter(Boolean) as string[])
-                      : (config.sides.map((s) => data?.[s]).filter(Boolean) as string[])
+              <div
+                className="inline-flex items-center rounded-full border border-[#e0e4f8] bg-white p-0.5 shadow-2xs"
+                role="group"
+                aria-label="Card layout"
+              >
+                <button
+                  type="button"
+                  onClick={() => updateCardView('folder')}
+                  aria-pressed={cardView === 'folder'}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition-colors',
+                    cardView === 'folder'
+                      ? 'bg-[#091DBD] text-white shadow-2xs'
+                      : 'text-[#5a5a6a] hover:text-[#141413]',
+                  )}
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  Folder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateCardView('split')}
+                  aria-pressed={cardView === 'split'}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition-colors',
+                    cardView === 'split'
+                      ? 'bg-[#091DBD] text-white shadow-2xs'
+                      : 'text-[#5a5a6a] hover:text-[#141413]',
+                  )}
+                >
+                  <LayoutList className="h-3.5 w-3.5" />
+                  Split
+                </button>
+              </div>
+            </div>
 
-                const missingSide =
-                  started && config.sides.find((s) => !data?.[s])
+            {cardView === 'folder' ? (
+              /* OPTION 3: Physical Document Folder Cards with Color-Coded Index Tabs */
+              <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
+                {DOC_CONFIGS.map((config) => {
+                  const Icon = DOC_ICONS[config.id]
+                  const tabStyle = DOC_TAB_STYLE[config.id]
+                  const complete = isDocComplete(config, docs[config.id])
+                  const data = docs[config.id]
+                  const started =
+                    !complete && !!data && config.sides.some((s) => !!data[s])
+                  const otherImageCount = data?.images?.length ?? 0
+                  const anyCaptured =
+                    config.id === 'others'
+                      ? otherImageCount > 0
+                      : config.id === 'image-tools'
+                        ? Boolean(data?.front || data?.back)
+                        : !!data && config.sides.some((s) => !!data[s])
+                  const displayName = t.docNames[config.id]
+                  const isDownloading =
+                    busyDocAction?.docId === config.id && busyDocAction.action === 'download'
+                  const isSigning =
+                    busyDocAction?.docId === config.id && busyDocAction.action === 'sign'
+                  const thumbs: string[] =
+                    config.id === 'others'
+                      ? (data?.images ?? []).slice(0, 2).map((i) => i.src)
+                      : config.id === 'image-tools'
+                        ? ([data?.front ?? data?.back].filter(Boolean) as string[])
+                        : (config.sides.map((s) => data?.[s]).filter(Boolean) as string[])
+                  const missingSide =
+                    started && config.sides.find((s) => !data?.[s])
+                  const hasDualSides = config.sides.length > 1
+                  const frontReady = Boolean(data?.front)
+                  const backReady = Boolean(data?.back)
 
-                if (!anyCaptured) {
-                  // Clean Uncaptured Card — Entire card is 1-tap to scan
-                  return (
-                    <button
-                      key={config.id}
-                      type="button"
-                      onClick={() => onScan(config.id)}
-                      className="group flex flex-col justify-between gap-4 rounded-2xl border border-[#e0e4f8] bg-white p-3.5 text-left shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_6px_24px_rgba(9,29,189,0.1)] active:scale-[0.98] sm:p-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#091DBD]/10 text-[#091DBD] transition-transform group-hover:scale-105">
-                          <Icon className="h-5 w-5" aria-hidden="true" />
-                        </div>
-                      </div>
-
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD] sm:text-[15px]">
-                          {displayName}
-                        </p>
-                        <p className="mt-0.5 truncate text-[11px] text-[#5a5a6a] sm:text-xs">
-                          {t.docDescriptions[config.id]}
-                        </p>
-                        <p className="mt-2.5 text-[11px] font-semibold text-[#091DBD]">
-                          Tap to scan
-                        </p>
-                      </div>
-                    </button>
-                  )
-                }
-
-                // Captured / In-Progress Card
-                return (
-                  <div
-                    key={config.id}
-                    className={cn(
-                      'flex flex-col justify-between gap-2.5 rounded-2xl border bg-white p-3 shadow-[0_4px_20px_rgba(9,29,189,0.06)] transition-all hover:shadow-[0_6px_26px_rgba(9,29,189,0.1)] sm:p-4',
-                      complete ? 'border-[#029E76]/45' : 'border-[#DB7532]/50',
-                    )}
-                  >
-                    {/* Top Row: Title + Quick Clear */}
-                    <div className="flex items-start justify-between gap-1.5">
+                  if (!anyCaptured) {
+                    return (
                       <button
+                        key={config.id}
                         type="button"
-                        onClick={() => setPreviewDocId(config.id)}
-                        className="min-w-0 flex-1 text-left"
+                        onClick={() => onScan(config.id)}
+                        className="group flex flex-col text-left transition-transform active:scale-[0.985]"
                       >
-                        <p className="truncate text-sm font-bold text-[#141413] hover:text-[#091DBD] sm:text-[15px]">
-                          {displayName}
-                        </p>
-                        <p
-                          className={cn(
-                            'mt-0.5 flex items-center gap-1 text-[11px] font-semibold',
-                            complete ? 'text-[#029E76]' : 'text-[#DB7532]',
-                          )}
-                        >
-                          {complete ? (
-                            <>
-                              <CheckCircle2 className="h-3 w-3 shrink-0" />
-                              {config.id === 'others'
-                                ? `${otherImageCount} ${otherImageCount === 1 ? 'page' : 'pages'} ready`
-                                : 'Ready'}
-                            </>
-                          ) : (
-                            <span>
-                              {missingSide === 'back' ? 'Add Back side' : 'Add Front side'}
+                        {/* Authentic Slanted Physical Folder Tab */}
+                        <FolderTabHeader
+                          label={displayName}
+                          colorHex={tabStyle.tabHex}
+                          rightSlot={
+                            <span className="text-[10px] font-semibold text-[#5a5a6a]">
+                              {hasDualSides ? '2 sides' : config.id === 'others' ? 'Multi' : '1 side'}
                             </span>
-                          )}
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setClearTarget(config.id)}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#5a5a6a] transition-colors hover:bg-[#DB7532]/12 hover:text-[#DB7532]"
-                        aria-label={`Clear ${displayName}`}
-                        title={t.clearDoc}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Live Thumbnail Preview (Tap to Open Preview Modal) */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        missingSide
-                          ? onScan(config.id, missingSide)
-                          : setPreviewDocId(config.id)
-                      }
-                      className="relative flex h-20 w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-[#f4f5fb] p-1.5 transition-colors hover:bg-[#eceffb] sm:h-24"
-                    >
-                      {thumbs.map((src, i) => (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          key={i}
-                          src={src}
-                          alt={`${displayName} ${i + 1}`}
-                          className="h-full max-w-full flex-1 rounded-lg border border-[#e0e4f8] bg-white object-cover"
+                          }
                         />
-                      ))}
-                      {config.id === 'others' && otherImageCount > 2 && (
-                        <span className="absolute bottom-1.5 right-1.5 rounded-full bg-[#141413]/75 px-2 py-0.5 text-[10px] font-bold text-white">
-                          +{otherImageCount - 2}
-                        </span>
-                      )}
-                    </button>
 
-                    {/* Compact Bottom Action Row */}
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      {missingSide ? (
-                        <button
-                          type="button"
-                          onClick={() => onScan(config.id, missingSide)}
-                          className="inline-flex h-8 flex-1 items-center justify-center rounded-full bg-[#DB7532] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#c56526]"
-                        >
-                          Scan {missingSide === 'back' ? 'Back' : 'Front'}
-                        </button>
-                      ) : (
-                        <>
-                          {config.id === 'image-tools' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const src = data?.front ?? data?.back
-                                if (src) setPassportSheetSrc(src)
-                              }}
-                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-[#029E76]/15 px-2.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
-                              title="Passport Sheet (4×6 / A5 / A4)"
+                        {/* White Front Folder Sheet */}
+                        <div className="relative z-10 -mt-3 flex flex-1 flex-col justify-between gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-3 shadow-[0_6px_20px_rgba(9,29,189,0.06)] transition-all group-hover:border-[#091DBD]/35 group-hover:shadow-[0_10px_28px_rgba(9,29,189,0.11)] sm:p-3.5">
+                          <div className="flex h-20 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#cfd6f0] bg-[#f4f5fb]/75 px-2 text-center transition-colors group-hover:border-[#091DBD]/45 group-hover:bg-[#f0f3ff] sm:h-24">
+                            <span
+                              className={cn(
+                                'flex h-9 w-9 items-center justify-center rounded-full transition-transform group-hover:scale-105',
+                                tabStyle.softBg,
+                                tabStyle.text,
+                              )}
                             >
-                              <Grid2x2 className="h-3.5 w-3.5" />
-                              Sheet
-                            </button>
-                          )}
+                              <Icon className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="text-[11px] font-bold text-[#091DBD]">
+                              Tap to Scan
+                            </span>
+                          </div>
+                          <p className="truncate text-[11px] text-[#5a5a6a]">
+                            {t.docDescriptions[config.id]}
+                          </p>
+                        </div>
+                      </button>
+                    )
+                  }
+
+                  return (
+                    <div key={config.id} className="flex flex-col">
+                      {/* Authentic Slanted Physical Folder Tab + Live Status */}
+                      <FolderTabHeader
+                        label={displayName}
+                        colorHex={tabStyle.tabHex}
+                        onTabClick={() => setPreviewDocId(config.id)}
+                        rightSlot={
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                              complete
+                                ? 'bg-[#029E76]/15 text-[#016b50]'
+                                : 'bg-[#DB7532]/15 text-[#8a3a0a]',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'h-1.5 w-1.5 rounded-full',
+                                complete ? 'bg-[#029E76]' : 'bg-[#DB7532]',
+                              )}
+                            />
+                            {complete
+                              ? config.id === 'others'
+                                ? `${otherImageCount}p`
+                                : 'Ready'
+                              : '1/2'}
+                          </span>
+                        }
+                      />
+
+                      {/* White Front Folder Sheet */}
+                      <div
+                        className={cn(
+                          'relative z-10 -mt-3 flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-[0_6px_22px_rgba(9,29,189,0.07)] transition-shadow hover:shadow-[0_10px_28px_rgba(9,29,189,0.12)]',
+                          complete ? 'border-[#029E76]/40' : 'border-[#DB7532]/45',
+                        )}
+                      >
+                        {/* ID Preview Window + Front/Back Dots */}
+                        <div className="p-2.5 pb-2 sm:p-3 sm:pb-2.5">
                           <button
                             type="button"
-                            onClick={() => setPreviewDocId(config.id)}
-                            className="inline-flex h-8 flex-1 items-center justify-center rounded-full bg-[#f4f5fb] px-2.5 text-xs font-semibold text-[#141413] transition-colors hover:bg-[#e8eaf6] hover:text-[#091DBD]"
+                            onClick={() =>
+                              missingSide
+                                ? onScan(config.id, missingSide)
+                                : setPreviewDocId(config.id)
+                            }
+                            className="relative flex h-20 w-full items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-[#e0e4f8] bg-[#f4f5fb] p-1.5 transition-colors hover:bg-[#eceffb] sm:h-24"
                           >
-                            Preview
+                            {thumbs.map((src, i) => (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img
+                                key={i}
+                                src={src}
+                                alt={`${displayName} ${i + 1}`}
+                                className="h-full max-w-full flex-1 rounded-lg border border-white bg-white object-cover shadow-xs"
+                              />
+                            ))}
+                            {config.id === 'others' && otherImageCount > 2 && (
+                              <span className="absolute bottom-1.5 right-1.5 rounded-full bg-[#141413]/75 px-2 py-0.5 text-[10px] font-bold text-white">
+                                +{otherImageCount - 2}
+                              </span>
+                            )}
                           </button>
-                          {complete && (
+
+                          {/* Micro Front/Back Readiness Strip */}
+                          <div className="mt-2 flex items-center justify-between gap-1 text-[10px] font-semibold">
+                            {hasDualSides ? (
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center gap-1',
+                                    frontReady ? 'text-[#016b50]' : 'text-[#5a5a6a]',
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'h-1.5 w-1.5 rounded-full',
+                                      frontReady ? 'bg-[#029E76]' : 'bg-[#cbd2e6]',
+                                    )}
+                                  />
+                                  Front
+                                </span>
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center gap-1',
+                                    backReady ? 'text-[#016b50]' : 'text-[#DB7532]',
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'h-1.5 w-1.5 rounded-full',
+                                      backReady ? 'bg-[#029E76]' : 'bg-[#DB7532]',
+                                    )}
+                                  />
+                                  Back
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[#016b50]">
+                                <CheckCircle2 className="h-3 w-3 text-[#029E76]" />
+                                {config.id === 'others'
+                                  ? `${otherImageCount} ${otherImageCount === 1 ? 'page' : 'pages'}`
+                                  : 'Scanned'}
+                              </span>
+                            )}
+                            <span className="text-[#5a5a6a]">
+                              {config.id === 'image-tools' ? 'Photo' : 'PDF'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Delicate Dashed Folder Divider + 1-Tap Quick Action Strip */}
+                        <div className="border-t border-dashed border-[#dde2f5] bg-[#fafbff] px-2 py-2 sm:px-2.5">
+                          {missingSide ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onScan(config.id, missingSide)}
+                                className="inline-flex h-8 flex-1 items-center justify-center rounded-full bg-[#DB7532] px-2.5 text-[11px] font-bold text-white transition-colors hover:bg-[#c56526]"
+                              >
+                                Scan {missingSide === 'back' ? 'Back' : 'Front'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setClearTarget(config.id)}
+                                aria-label={`Clear ${displayName}`}
+                                title={t.clearDoc}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-red-600 transition-colors hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewDocId(config.id)}
+                                title="Preview"
+                                className="flex flex-1 flex-col items-center gap-0.5 rounded-full py-1 text-[#141413] transition-colors hover:bg-[#eef1fb] hover:text-[#091DBD]"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span className="text-[10px] font-semibold">View</span>
+                              </button>
+
+                              {complete && (
+                                <button
+                                  type="button"
+                                  disabled={busyDocAction !== null}
+                                  onClick={() => handleDownloadSingle(config.id)}
+                                  title={t.download}
+                                  className="flex flex-1 flex-col items-center gap-0.5 rounded-full py-1 text-[#091DBD] transition-colors hover:bg-[#091DBD]/10 disabled:opacity-50"
+                                >
+                                  {isDownloading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Download className="h-3.5 w-3.5" />
+                                  )}
+                                  <span className="text-[10px] font-semibold">Save</span>
+                                </button>
+                              )}
+
+                              {config.id === 'image-tools' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const src = data?.front ?? data?.back
+                                    if (src) setPassportSheetSrc(src)
+                                  }}
+                                  title="Passport Sheet"
+                                  className="flex flex-1 flex-col items-center gap-0.5 rounded-full py-1 text-[#016b50] transition-colors hover:bg-[#029E76]/12"
+                                >
+                                  <Grid2x2 className="h-3.5 w-3.5" />
+                                  <span className="text-[10px] font-semibold">Sheet</span>
+                                </button>
+                              ) : (
+                                complete && (
+                                  <button
+                                    type="button"
+                                    disabled={busyDocAction !== null}
+                                    onClick={() => handleSignSingle(config.id)}
+                                    title="Sign & Self Attest"
+                                    className="flex flex-1 flex-col items-center gap-0.5 rounded-full py-1 text-[#141413] transition-colors hover:bg-[#eef1fb] hover:text-[#091DBD] disabled:opacity-50"
+                                  >
+                                    {isSigning ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <FileSignature className="h-3.5 w-3.5" />
+                                    )}
+                                    <span className="text-[10px] font-semibold">Sign</span>
+                                  </button>
+                                )
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setClearTarget(config.id)}
+                                aria-label={`Clear ${displayName}`}
+                                title={t.clearDoc}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-red-600 transition-colors hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              /* OPTION 4: High-Speed Pro Operator Horizontal Split Cards */
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                {DOC_CONFIGS.map((config) => {
+                  const Icon = DOC_ICONS[config.id]
+                  const tabStyle = DOC_TAB_STYLE[config.id]
+                  const complete = isDocComplete(config, docs[config.id])
+                  const data = docs[config.id]
+                  const started =
+                    !complete && !!data && config.sides.some((s) => !!data[s])
+                  const otherImageCount = data?.images?.length ?? 0
+                  const anyCaptured =
+                    config.id === 'others'
+                      ? otherImageCount > 0
+                      : config.id === 'image-tools'
+                        ? Boolean(data?.front || data?.back)
+                        : !!data && config.sides.some((s) => !!data[s])
+                  const displayName = t.docNames[config.id]
+                  const isDownloading =
+                    busyDocAction?.docId === config.id && busyDocAction.action === 'download'
+                  const isSigning =
+                    busyDocAction?.docId === config.id && busyDocAction.action === 'sign'
+                  const thumbs: string[] =
+                    config.id === 'others'
+                      ? (data?.images ?? []).slice(0, 2).map((i) => i.src)
+                      : config.id === 'image-tools'
+                        ? ([data?.front ?? data?.back].filter(Boolean) as string[])
+                        : (config.sides.map((s) => data?.[s]).filter(Boolean) as string[])
+                  const missingSide =
+                    started && config.sides.find((s) => !data?.[s])
+                  const hasDualSides = config.sides.length > 1
+                  const frontReady = Boolean(data?.front)
+                  const backReady = Boolean(data?.back)
+
+                  if (!anyCaptured) {
+                    return (
+                      <button
+                        key={config.id}
+                        type="button"
+                        onClick={() => onScan(config.id)}
+                        className="group relative flex items-center gap-3 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white p-3 text-left shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_8px_24px_rgba(9,29,189,0.1)] active:scale-[0.99]"
+                      >
+                        {/* Color-coded Folder Accent Strip */}
+                        <span
+                          className={cn('absolute inset-y-0 left-0 w-1.5', tabStyle.tabBg)}
+                          aria-hidden="true"
+                        />
+
+                        {/* Left Dashed Scan Thumbnail Slot */}
+                        <div className="ml-1 flex h-18 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#cfd6f0] bg-[#f4f5fb]/75 text-[#091DBD] transition-colors group-hover:border-[#091DBD]/50 group-hover:bg-[#f0f3ff] sm:h-20 sm:w-28">
+                          <Icon className="h-5 w-5" aria-hidden="true" />
+                          <span className="text-[10px] font-bold">Scan</span>
+                        </div>
+
+                        {/* Middle Details */}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD]">
+                            {displayName}
+                          </p>
+                          <p className="mt-0.5 line-clamp-1 text-xs text-[#5a5a6a]">
+                            {t.docDescriptions[config.id]}
+                          </p>
+                          <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#091DBD]">
+                            <Camera className="h-3 w-3" />
+                            Tap to capture
+                          </span>
+                        </div>
+
+                        {/* Right Quick Scan Action Circle */}
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#091DBD]/10 text-[#091DBD] transition-colors group-hover:bg-[#091DBD] group-hover:text-white">
+                          <Camera className="h-4 w-4" />
+                        </span>
+                      </button>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={config.id}
+                      className={cn(
+                        'relative flex items-center gap-3 overflow-hidden rounded-2xl border bg-white p-3 shadow-[0_4px_20px_rgba(9,29,189,0.06)] transition-all hover:shadow-[0_8px_26px_rgba(9,29,189,0.11)]',
+                        complete ? 'border-[#029E76]/40' : 'border-[#DB7532]/45',
+                      )}
+                    >
+                      {/* Color-coded Left Folder Accent Bar */}
+                      <span
+                        className={cn('absolute inset-y-0 left-0 w-1.5', tabStyle.tabBg)}
+                        aria-hidden="true"
+                      />
+
+                      {/* Left 16:10 Thumbnail Preview */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          missingSide
+                            ? onScan(config.id, missingSide)
+                            : setPreviewDocId(config.id)
+                        }
+                        className="relative ml-1 flex h-18 w-24 shrink-0 items-center justify-center gap-1 overflow-hidden rounded-xl border border-[#e0e4f8] bg-[#f4f5fb] p-1 transition-colors hover:bg-[#eceffb] sm:h-20 sm:w-28"
+                      >
+                        {thumbs.map((src, i) => (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            key={i}
+                            src={src}
+                            alt={`${displayName} ${i + 1}`}
+                            className="h-full max-w-full flex-1 rounded-md border border-white bg-white object-cover"
+                          />
+                        ))}
+                        {config.id === 'others' && otherImageCount > 2 && (
+                          <span className="absolute bottom-1 right-1 rounded-full bg-[#141413]/75 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            +{otherImageCount - 2}
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Middle Info + Front/Back Check Dots */}
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDocId(config.id)}
+                          className="block w-full text-left"
+                        >
+                          <p className="truncate text-sm font-bold text-[#141413] hover:text-[#091DBD]">
+                            {displayName}
+                          </p>
+                        </button>
+
+                        {hasDualSides ? (
+                          <div className="mt-1.5 flex flex-col gap-0.5 text-[11px] font-semibold">
+                            <span className="inline-flex items-center gap-1.5 text-[#5a5a6a]">
+                              Front
+                              <span
+                                className={cn(
+                                  'inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-white',
+                                  frontReady ? 'bg-[#029E76]' : 'bg-[#cbd2e6]',
+                                )}
+                              >
+                                <Check className="h-2.5 w-2.5" />
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-[#5a5a6a]">
+                              Back
+                              <span
+                                className={cn(
+                                  'inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-white',
+                                  backReady ? 'bg-[#029E76]' : 'bg-[#DB7532]',
+                                )}
+                              >
+                                <Check className="h-2.5 w-2.5" />
+                              </span>
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#016b50]">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#029E76]" />
+                            {config.id === 'others'
+                              ? `${otherImageCount} ${otherImageCount === 1 ? 'page' : 'pages'} ready`
+                              : 'Ready to export'}
+                          </p>
+                        )}
+
+                        {missingSide ? (
+                          <button
+                            type="button"
+                            onClick={() => onScan(config.id, missingSide)}
+                            className="mt-1.5 inline-flex h-6 items-center rounded-full bg-[#DB7532] px-2.5 text-[10px] font-bold text-white hover:bg-[#c56526]"
+                          >
+                            + Scan {missingSide === 'back' ? 'Back' : 'Front'}
+                          </button>
+                        ) : (
+                          <span className="mt-1 inline-block rounded-full bg-[#f4f5fb] px-2 py-0.5 text-[10px] font-semibold text-[#5a5a6a]">
+                            {config.id === 'image-tools'
+                              ? 'Passport / Photo'
+                              : `Under ${COMPACT_SIZE_LABELS[exportSize]}`}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Right 1-Tap Circular Action Stack (Option 4 Pro Speed) */}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {complete && (
+                          <button
+                            type="button"
+                            disabled={busyDocAction !== null}
+                            onClick={() => handleDownloadSingle(config.id)}
+                            aria-label={`${t.download} ${displayName}`}
+                            title={t.download}
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#091DBD] text-white shadow-xs transition-transform hover:bg-[#091DBD]/90 active:scale-95 disabled:opacity-50"
+                          >
+                            {isDownloading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDocId(config.id)}
+                          aria-label={`Preview ${displayName}`}
+                          title="Preview"
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e0e4f8] bg-white text-[#141413] transition-colors hover:border-[#091DBD] hover:text-[#091DBD]"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+
+                        {config.id === 'image-tools' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const src = data?.front ?? data?.back
+                              if (src) setPassportSheetSrc(src)
+                            }}
+                            aria-label="Passport Sheet"
+                            title="Passport Sheet (4×6 / A5 / A4)"
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#029E76]/15 text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
+                          >
+                            <Grid2x2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          complete && (
                             <button
                               type="button"
                               disabled={busyDocAction !== null}
-                              onClick={() => handleDownloadSingle(config.id)}
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#091DBD]/20 bg-[#091DBD]/10 text-[#091DBD] transition-colors hover:bg-[#091DBD] hover:text-white disabled:opacity-50"
-                              aria-label={`${t.download} ${displayName}`}
-                              title={t.download}
+                              onClick={() => handleSignSingle(config.id)}
+                              aria-label={`Sign ${displayName}`}
+                              title="Sign & Self Attest"
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e0e4f8] bg-white text-[#141413] transition-colors hover:border-[#091DBD] hover:text-[#091DBD] disabled:opacity-50"
                             >
-                              {isDownloading ? (
+                              {isSigning ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
-                                <Download className="h-3.5 w-3.5" />
+                                <FileSignature className="h-3.5 w-3.5" />
                               )}
                             </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+                          )
+                        )}
 
-            {/* Desktop & Tablet Quick Tools Grid (also reachable via Mobile Quick Tools button) */}
+                        <button
+                          type="button"
+                          onClick={() => setClearTarget(config.id)}
+                          aria-label={`Clear ${displayName}`}
+                          title={t.clearDoc}
+                          className="flex h-8 w-8 items-center justify-center rounded-full bg-red-50 text-red-600 transition-colors hover:bg-red-600 hover:text-white"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Desktop & Tablet Quick Tools Grid (Unified Option 3+4 Accent Split Tiles) */}
             <div className="mt-7 hidden sm:block">
               <div className="mb-3 flex items-baseline justify-between">
                 <h2 className="text-sm font-bold text-[#141413]">Quick Tools</h2>
@@ -579,13 +1049,23 @@ export function DashboardScreen({
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {QUICK_TOOLS.map((tool) => {
                   const ToolIcon = tool.icon
+                  const stripClass =
+                    tool.accent === 'green'
+                      ? 'bg-[#029E76]'
+                      : tool.accent === 'orange'
+                        ? 'bg-[#DB7532]'
+                        : 'bg-[#091DBD]'
                   return (
                     <button
                       key={tool.id}
                       type="button"
                       onClick={() => onOpenTool(tool.id)}
-                      className="group flex flex-col items-start gap-2 rounded-2xl border border-[#e0e4f8] bg-white p-3.5 text-left shadow-[0_4px_18px_rgba(9,29,189,0.04)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_6px_22px_rgba(9,29,189,0.09)] active:scale-[0.98]"
+                      className="group relative flex flex-col items-start gap-2.5 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white p-3.5 pt-4 text-left shadow-[0_4px_18px_rgba(9,29,189,0.04)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_8px_24px_rgba(9,29,189,0.09)] active:scale-[0.98]"
                     >
+                      <span
+                        className={cn('absolute inset-x-0 top-0 h-1', stripClass)}
+                        aria-hidden="true"
+                      />
                       <div
                         className={cn(
                           'flex h-9 w-9 items-center justify-center rounded-xl transition-transform group-hover:scale-105',
@@ -613,52 +1093,58 @@ export function DashboardScreen({
             </div>
           </div>
 
-          {/* Desktop/PC Sticky Session Summary Sidebar (lg+) */}
+          {/* Desktop/PC Sticky Session Summary Sidebar (Folder-Tabbed Card) */}
           <aside className="hidden lg:sticky lg:top-28 lg:col-span-4 lg:flex lg:flex-col lg:gap-4">
-            <div className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_4px_24px_rgba(9,29,189,0.08)]">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-[#141413]">Export Summary</h2>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#029E76]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#016b50]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#029E76]" />
-                  Auto-saved
-                </span>
-              </div>
+            <div className="flex flex-col">
+              <FolderTabHeader
+                label="Export Summary"
+                colorHex="#091DBD"
+                rightSlot={
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#029E76]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#016b50]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#029E76]" />
+                    Auto-saved
+                  </span>
+                }
+              />
+              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_24px_rgba(9,29,189,0.08)]">
+                <div className="mb-4 grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
+                    <p className="text-xl font-bold tabular-nums text-[#091DBD]">
+                      {completedCount}
+                    </p>
+                    <p className="text-[11px] text-[#5a5a6a]">Ready</p>
+                  </div>
+                  <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
+                    <p className="text-xl font-bold tabular-nums text-[#141413]">
+                      {pendingCount}
+                    </p>
+                    <p className="text-[11px] text-[#5a5a6a]">Pending</p>
+                  </div>
+                  <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
+                    <p className="text-sm font-bold leading-7 text-[#029E76]">
+                      {COMPACT_SIZE_LABELS[exportSize]}
+                    </p>
+                    <p className="text-[11px] text-[#5a5a6a]">Limit</p>
+                  </div>
+                </div>
 
-              <div className="mb-5 grid grid-cols-3 gap-2.5">
-                <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
-                  <p className="text-xl font-bold tabular-nums text-[#091DBD]">
-                    {completedCount}
-                  </p>
-                  <p className="text-[11px] text-[#5a5a6a]">Ready</p>
-                </div>
-                <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
-                  <p className="text-xl font-bold tabular-nums text-[#141413]">
-                    {pendingCount}
-                  </p>
-                  <p className="text-[11px] text-[#5a5a6a]">Pending</p>
-                </div>
-                <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
-                  <p className="text-sm font-bold leading-7 text-[#029E76]">
-                    {COMPACT_SIZE_LABELS[exportSize]}
-                  </p>
-                  <p className="text-[11px] text-[#5a5a6a]">Limit</p>
+                <div className="border-t border-dashed border-[#dde2f5] pt-4">
+                  <Button
+                    onClick={handleExportAll}
+                    disabled={exporting || completedCount === 0}
+                    className="h-12 w-full rounded-full text-sm font-semibold"
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    {completedCount > 0
+                      ? `Export All (${completedCount} ${completedCount === 1 ? 'File' : 'Files'})`
+                      : t.exportAll}
+                  </Button>
                 </div>
               </div>
-
-              <Button
-                onClick={handleExportAll}
-                disabled={exporting || completedCount === 0}
-                className="h-12 w-full rounded-full text-sm font-semibold"
-              >
-                {exporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                {completedCount > 0
-                  ? `Export All (${completedCount} ${completedCount === 1 ? 'File' : 'Files'})`
-                  : t.exportAll}
-              </Button>
             </div>
           </aside>
         </div>
@@ -726,6 +1212,12 @@ export function DashboardScreen({
             <div className="grid grid-cols-2 gap-2.5">
               {QUICK_TOOLS.map((tool) => {
                 const ToolIcon = tool.icon
+                const stripClass =
+                  tool.accent === 'green'
+                    ? 'bg-[#029E76]'
+                    : tool.accent === 'orange'
+                      ? 'bg-[#DB7532]'
+                      : 'bg-[#091DBD]'
                 return (
                   <button
                     key={tool.id}
@@ -734,8 +1226,12 @@ export function DashboardScreen({
                       setToolsSheetOpen(false)
                       onOpenTool(tool.id)
                     }}
-                    className="flex flex-col items-start gap-2.5 rounded-2xl border border-[#e8eaf6] bg-[#f4f5fb] p-3.5 text-left transition-all hover:border-[#091DBD]/30 hover:bg-white active:scale-[0.98]"
+                    className="relative flex flex-col items-start gap-2.5 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white p-3.5 pt-4 text-left shadow-[0_4px_14px_rgba(9,29,189,0.04)] transition-all hover:border-[#091DBD]/35 active:scale-[0.98]"
                   >
+                    <span
+                      className={cn('absolute inset-x-0 top-0 h-1', stripClass)}
+                      aria-hidden="true"
+                    />
                     <div
                       className={cn(
                         'flex h-9 w-9 items-center justify-center rounded-xl',
@@ -1057,7 +1553,7 @@ export function DashboardScreen({
                   endSession()
                   toast.message(`${customerName} session deleted.`)
                 }}
-                className="h-11 w-full rounded-full border-[#DB7532]/40 text-[#DB7532] hover:bg-[#DB7532] hover:text-white"
+                className="h-11 w-full rounded-full border-red-600/40 text-red-600 hover:bg-red-600 hover:text-white"
               >
                 {t.deleteSessionNow}
               </Button>

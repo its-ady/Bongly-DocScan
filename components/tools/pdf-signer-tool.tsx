@@ -1062,7 +1062,7 @@ export function PdfSignerTool({
                           e.stopPropagation()
                           deleteSignature(sig.id)
                         }}
-                        className="absolute -right-3 -top-3 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-[#DB7532] text-white shadow-md"
+                        className="absolute -right-3 -top-3 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-red-600 text-white shadow-md hover:bg-red-700"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1246,7 +1246,7 @@ export function PdfSignerTool({
                       clearDrawPad()
                       updateSignatureAsset(null)
                     }}
-                    className="text-[11px] font-semibold text-[#5a5a6a] hover:text-[#DB7532]"
+                    className="text-[11px] font-semibold text-red-600 hover:text-red-700"
                   >
                     Remove
                   </button>
@@ -1459,7 +1459,7 @@ export function PdfSignerTool({
                   pushHistory([])
                   setSelectedId(null)
                 }}
-                className="flex-1 border-[#DB7532]/35 text-[#DB7532] hover:bg-[#DB7532] hover:text-white"
+                className="flex-1 border-red-600/35 text-red-600 hover:bg-red-600 hover:text-white"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Clear All

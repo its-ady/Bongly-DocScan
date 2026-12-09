@@ -12,6 +12,7 @@ import {
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { FolderTabHeader } from '@/components/ui/folder-tab'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { QUICK_TOOLS, type ToolId } from '@/components/tools/tool-shared'
@@ -112,44 +113,57 @@ export function HomeScreen({
               </p>
             </div>
 
-            {/* Right Clean Hero Start Card */}
+            {/* Right Clean Folder-Tabbed Hero Start Card */}
             <div className="mx-auto w-full max-w-md lg:col-span-6 lg:max-w-none">
-              <div className="rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_8px_30px_rgba(9,29,189,0.08)] sm:p-7">
-                <form
-                  className="flex flex-col gap-4"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    submit()
-                  }}
-                >
-                  <div className="flex flex-col gap-2">
-                    <Label
-                      htmlFor="customer-name"
-                      className="text-sm font-semibold text-[#141413]"
-                    >
-                      {t.customerName}
-                    </Label>
-                    <Input
-                      id="customer-name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={t.customerNamePlaceholder}
-                      autoComplete="off"
-                      autoFocus
-                      className="h-12 rounded-full border-[#e0e4f8] bg-[#f4f5fb] px-5 text-base text-[#141413] placeholder:text-[#5a5a6a]/70 focus-visible:border-[#091DBD] focus-visible:bg-white"
-                    />
-                    <p className="px-1 text-xs text-[#5a5a6a]">{t.customerNameHint}</p>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={!canStart}
-                    className="h-12 w-full rounded-full text-base font-semibold shadow-sm"
+              <div className="flex flex-col">
+                <FolderTabHeader
+                  label="New Customer"
+                  colorHex="#091DBD"
+                  rightSlot={
+                    <span className="text-[11px] font-semibold text-[#016b50]">
+                      100% Offline
+                    </span>
+                  }
+                />
+                <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_8px_30px_rgba(9,29,189,0.08)] sm:p-7">
+                  <form
+                    className="flex flex-col gap-4"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      submit()
+                    }}
                   >
-                    {t.startSession}
-                    <ArrowRight className="ml-1 h-5 w-5" aria-hidden="true" />
-                  </Button>
-                </form>
+                    <div className="flex flex-col gap-2">
+                      <Label
+                        htmlFor="customer-name"
+                        className="text-sm font-semibold text-[#141413]"
+                      >
+                        {t.customerName}
+                      </Label>
+                      <Input
+                        id="customer-name"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={t.customerNamePlaceholder}
+                        autoComplete="off"
+                        autoFocus
+                        className="h-12 rounded-full border-[#e0e4f8] bg-[#f4f5fb] px-5 text-base text-[#141413] placeholder:text-[#5a5a6a]/70 focus-visible:border-[#091DBD] focus-visible:bg-white"
+                      />
+                      <p className="px-1 text-xs text-[#5a5a6a]">{t.customerNameHint}</p>
+                    </div>
+
+                    <div className="border-t border-dashed border-[#dde2f5] pt-3.5">
+                      <Button
+                        type="submit"
+                        disabled={!canStart}
+                        className="h-12 w-full rounded-full text-base font-semibold shadow-sm"
+                      >
+                        {t.startSession}
+                        <ArrowRight className="ml-1 h-5 w-5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </form>
+                </div>
               </div>
             </div>
           </div>
@@ -161,19 +175,32 @@ export function HomeScreen({
               <span className="text-xs text-[#5a5a6a]">Direct access · No setup</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {QUICK_TOOLS.map((tool) => {
                 const Icon = tool.icon
+                const stripClass =
+                  tool.accent === 'green'
+                    ? 'bg-[#029E76]'
+                    : tool.accent === 'orange'
+                      ? 'bg-[#DB7532]'
+                      : 'bg-[#091DBD]'
                 return (
                   <button
                     key={tool.id}
                     type="button"
                     onClick={() => onOpenTool(tool.id)}
-                    className="group flex flex-col items-start gap-3 rounded-2xl border border-[#e8eaf6]/80 bg-[#f4f5fb] p-4 text-left transition-all hover:border-[#091DBD]/25 hover:bg-white hover:shadow-[0_6px_22px_rgba(9,29,189,0.08)] active:scale-[0.98]"
+                    className="group relative flex items-center gap-3 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white p-3.5 text-left shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_8px_24px_rgba(9,29,189,0.1)] active:scale-[0.985] sm:flex-col sm:items-start sm:pt-4"
                   >
+                    <span
+                      className={cn(
+                        'absolute inset-y-0 left-0 w-1.5 sm:inset-x-0 sm:inset-y-auto sm:top-0 sm:h-1 sm:w-auto',
+                        stripClass,
+                      )}
+                      aria-hidden="true"
+                    />
                     <div
                       className={cn(
-                        'flex h-10 w-10 items-center justify-center rounded-xl transition-transform group-hover:scale-105',
+                        'ml-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105 sm:ml-0',
                         tool.accent === 'green'
                           ? 'bg-[#029E76]/15 text-[#029E76]'
                           : tool.accent === 'orange'
@@ -183,7 +210,7 @@ export function HomeScreen({
                     >
                       <Icon className="h-5 w-5" />
                     </div>
-                    <div className="min-w-0 w-full">
+                    <div className="min-w-0 flex-1 sm:w-full">
                       <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD]">
                         {tool.title}
                       </p>
@@ -191,73 +218,80 @@ export function HomeScreen({
                         {tool.desc}
                       </p>
                     </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[#5a5a6a] transition-transform group-hover:translate-x-0.5 group-hover:text-[#091DBD] sm:hidden" />
                   </button>
                 )
               })}
             </div>
           </div>
 
-          {/* Recent Sessions — Clean Hairline List Card */}
+          {/* Recent Sessions — Option 4 High-Speed Horizontal Split Cards */}
           {recentSessions.length > 0 && (
             <div className="mt-8 sm:mt-10">
               <div className="mb-3.5 flex items-center justify-between">
                 <h2 className="text-base font-bold text-[#141413]">
                   {t.recentCustomers}
                 </h2>
-                <span className="text-xs font-semibold text-[#5a5a6a]">
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#5a5a6a] ring-1 ring-[#e0e4f8]">
                   {recentSessions.length} saved
                 </span>
               </div>
 
-              <div className="overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white shadow-[0_4px_20px_rgba(9,29,189,0.05)]">
-                <div className="divide-y divide-[#e8eaf6]">
-                  {recentSessions.map((session) => {
-                    const doneCount = countCompletedDocs(session)
-                    const initial = (session.customerName.trim()[0] ?? 'C').toUpperCase()
-                    return (
-                      <div
-                        key={session.id}
-                        className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-[#f4f5fb]/70 sm:px-5"
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                {recentSessions.map((session) => {
+                  const doneCount = countCompletedDocs(session)
+                  const initial = (session.customerName.trim()[0] ?? 'C').toUpperCase()
+                  return (
+                    <div
+                      key={session.id}
+                      className="relative flex items-center justify-between gap-2 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white px-3.5 py-3 shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/30 hover:shadow-[0_8px_24px_rgba(9,29,189,0.09)]"
+                    >
+                      <span
+                        className={cn(
+                          'absolute inset-y-0 left-0 w-1.5',
+                          doneCount > 0 ? 'bg-[#029E76]' : 'bg-[#091DBD]',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => resumeSession(session.id)}
+                        className="group ml-1 flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
-                        <button
-                          type="button"
-                          onClick={() => resumeSession(session.id)}
-                          className="group flex min-w-0 flex-1 items-center gap-3.5 text-left"
-                        >
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#DB7532] text-sm font-bold text-white">
-                            {initial}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD]">
-                              {session.customerName}
-                            </p>
-                            <p className="mt-0.5 flex items-center gap-2 text-xs text-[#5a5a6a]">
-                              <span className="font-semibold text-[#029E76]">
-                                {t.docsDone(doneCount, DOC_CONFIGS.length)}
-                              </span>
-                              <span className="text-[#c8cde0]">·</span>
-                              <span className="inline-flex items-center gap-1 truncate">
-                                <Clock className="h-3 w-3 shrink-0" />
-                                {formatSessionTime(session.updatedAt)}
-                              </span>
-                            </p>
-                          </div>
-                          <ChevronRight className="h-4 w-4 shrink-0 text-[#5a5a6a] transition-transform group-hover:translate-x-0.5 group-hover:text-[#091DBD]" />
-                        </button>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#DB7532] text-sm font-bold text-white shadow-2xs">
+                          {initial}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[#141413] group-hover:text-[#091DBD]">
+                            {session.customerName}
+                          </p>
+                          <p className="mt-0.5 flex items-center gap-2 text-xs text-[#5a5a6a]">
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#016b50]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#029E76]" />
+                              {t.docsDone(doneCount, DOC_CONFIGS.length)}
+                            </span>
+                            <span className="text-[#c8cde0]">·</span>
+                            <span className="inline-flex items-center gap-1 truncate">
+                              <Clock className="h-3 w-3 shrink-0" />
+                              {formatSessionTime(session.updatedAt)}
+                            </span>
+                          </p>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#5a5a6a] transition-transform group-hover:translate-x-0.5 group-hover:text-[#091DBD]" />
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(session)}
-                          aria-label={`${t.deleteCustomer} ${session.customerName}`}
-                          title={t.deleteCustomer}
-                          className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#5a5a6a] transition-colors hover:bg-[#DB7532]/12 hover:text-[#DB7532]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(session)}
+                        aria-label={`${t.deleteCustomer} ${session.customerName}`}
+                        title={t.deleteCustomer}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600 transition-colors hover:bg-red-600 hover:text-white"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}

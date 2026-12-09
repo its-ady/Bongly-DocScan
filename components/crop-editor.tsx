@@ -35,6 +35,7 @@ const CORNER_CURSORS: Record<Corner, string> = {
 
 const HANDLE_HIT = 42 // generous touch hit target for mobile thumbs
 const MIN_BOX_SIZE = 32 // minimum natural-pixel width/height
+const LOUPE_CACHE_MAX_SIDE = 1200
 
 function lerpPoint(a: Point, b: Point, t: number): Point {
   return {
@@ -76,20 +77,28 @@ export function CropEditor({
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
+  const loupeCacheRef = useRef<{ canvas: HTMLCanvasElement; scale: number } | null>(null)
   const [layout, setLayout] = useState({
     scale: 1,
     offsetX: 0,
     offsetY: 0,
     natW: 1,
     natH: 1,
+    cw: 1,
+    ch: 1,
     ready: false,
   })
   const [quad, setQuad] = useState<Quad>(initialQuad)
+  const quadRef = useRef<Quad>(initialQuad)
   const [prevInitialQuad, setPrevInitialQuad] = useState<Quad>(initialQuad)
   if (prevInitialQuad !== initialQuad) {
     setPrevInitialQuad(initialQuad)
     setQuad(initialQuad)
   }
+
+  useEffect(() => {
+    quadRef.current = quad
+  }, [quad])
 
   const drag = useRef<{
     handle: Handle
@@ -97,6 +106,8 @@ export function CropEditor({
     startY: number
     startQuad: Quad
   } | null>(null)
+  const pendingPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const rafRef = useRef<number | null>(null)
   const loupeCanvasRef = useRef<HTMLCanvasElement>(null)
   const [activeHandle, setActiveHandle] = useState<Handle | null>(null)
 
@@ -115,6 +126,24 @@ export function CropEditor({
     activeHandle === 'left'
       ? activeHandle
       : null
+
+  const buildLoupeCache = useCallback((img: HTMLImageElement) => {
+    const natW = img.naturalWidth
+    const natH = img.naturalHeight
+    if (!natW || !natH) return
+    const scale = Math.min(1, LOUPE_CACHE_MAX_SIDE / Math.max(natW, natH))
+    const prev = loupeCacheRef.current
+    const canvas = prev?.canvas ?? document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(natW * scale))
+    canvas.height = Math.max(1, Math.round(natH * scale))
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'medium'
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    }
+    loupeCacheRef.current = { canvas, scale }
+  }, [])
 
   const measure = useCallback(() => {
     const img = imgRef.current
@@ -137,6 +166,8 @@ export function CropEditor({
       offsetY: (ch - dispH) / 2,
       natW,
       natH,
+      cw,
+      ch,
       ready: true,
     })
   }, [])
@@ -145,9 +176,13 @@ export function CropEditor({
     const img = imgRef.current
     const container = containerRef.current
     if (!img) return
-    img.addEventListener('load', measure)
-    if (img.complete && img.naturalWidth > 0) {
+    const onLoad = () => {
+      buildLoupeCache(img)
       measure()
+    }
+    img.addEventListener('load', onLoad)
+    if (img.complete && img.naturalWidth > 0) {
+      onLoad()
     }
     const observer =
       typeof ResizeObserver !== 'undefined' && container
@@ -156,11 +191,23 @@ export function CropEditor({
     if (observer && container) observer.observe(container)
     window.addEventListener('resize', measure)
     return () => {
-      img.removeEventListener('load', measure)
+      img.removeEventListener('load', onLoad)
       window.removeEventListener('resize', measure)
       observer?.disconnect()
     }
-  }, [measure, src])
+  }, [buildLoupeCache, measure, src])
+
+  // Clean up any scheduled RAF and offscreen loupe cache on unmount
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      if (loupeCacheRef.current) {
+        loupeCacheRef.current.canvas.width = 0
+        loupeCacheRef.current.canvas.height = 0
+        loupeCacheRef.current = null
+      }
+    }
+  }, [])
 
   const toDisplay = (p: Point) => ({
     x: layout.offsetX + p.x * layout.scale,
@@ -180,26 +227,13 @@ export function CropEditor({
     bl: { x: left, y: top + height },
   })
 
-  const startDrag = (handle: Handle, e: React.PointerEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
-    drag.current = {
-      handle,
-      startX: e.clientX,
-      startY: e.clientY,
-      startQuad: quad,
-    }
-    setActiveHandle(handle)
-  }
-
-  const onPointerMove = (e: React.PointerEvent) => {
+  const computeDragQuad = (clientX: number, clientY: number): Quad | null => {
     const d = drag.current
-    if (!d || !layout.ready) return
-    const dxNat = (e.clientX - d.startX) / layout.scale
-    const dyNat = (e.clientY - d.startY) / layout.scale
+    if (!d || !layout.ready) return null
+    const dxNat = (clientX - d.startX) / layout.scale
+    const dyNat = (clientY - d.startY) / layout.scale
     const s = d.startQuad
-    let next: Quad
+    const current = quadRef.current
 
     if (d.handle === 'move') {
       const minX = Math.min(s.tl.x, s.tr.x, s.br.x, s.bl.x)
@@ -208,16 +242,17 @@ export function CropEditor({
       const maxY = Math.max(s.tl.y, s.tr.y, s.br.y, s.bl.y)
       const clampedDx = Math.min(Math.max(dxNat, -minX), layout.natW - maxX)
       const clampedDy = Math.min(Math.max(dyNat, -minY), layout.natH - maxY)
-      next = {
+      return {
         tl: { x: s.tl.x + clampedDx, y: s.tl.y + clampedDy },
         tr: { x: s.tr.x + clampedDx, y: s.tr.y + clampedDy },
         br: { x: s.br.x + clampedDx, y: s.br.y + clampedDy },
         bl: { x: s.bl.x + clampedDx, y: s.bl.y + clampedDy },
       }
-    } else if (d.handle in EDGE_CORNERS) {
+    }
+
+    if (d.handle in EDGE_CORNERS) {
       const edge = d.handle as Edge
       if (lockedAspectRatio) {
-        // Explicit ratio-locked mode: scale proportionally around opposite edge.
         const left = Math.min(s.tl.x, s.bl.x)
         const right = Math.max(s.tr.x, s.br.x)
         const top = Math.min(s.tl.y, s.tr.y)
@@ -233,158 +268,199 @@ export function CropEditor({
             edge === 'left' ? anchorX : layout.natW - anchorX,
             layout.natH * lockedAspectRatio,
           )
-          const rawW = edge === 'left' ? right - (left + dxNat) : (right + dxNat) - left
+          const rawW = edge === 'left' ? right - (left + dxNat) : right + dxNat - left
           const w = Math.min(maxW, Math.max(Math.min(minW, maxW), rawW))
           const h = w / lockedAspectRatio
           const newLeft = edge === 'left' ? anchorX - w : anchorX
           const newTop = Math.min(Math.max(0, cy - h / 2), layout.natH - h)
-          next = rectQuad(newLeft, newTop, w, h)
+          return rectQuad(newLeft, newTop, w, h)
         } else {
           const anchorY = edge === 'top' ? bottom : top
           const maxH = Math.min(
             edge === 'top' ? anchorY : layout.natH - anchorY,
             layout.natW / lockedAspectRatio,
           )
-          const rawH = edge === 'top' ? bottom - (top + dyNat) : (bottom + dyNat) - top
+          const rawH = edge === 'top' ? bottom - (top + dyNat) : bottom + dyNat - top
           const h = Math.min(maxH, Math.max(Math.min(minH, maxH), rawH))
           const w = h * lockedAspectRatio
           const newTop = edge === 'top' ? anchorY - h : anchorY
           const newLeft = Math.min(Math.max(0, cx - w / 2), layout.natW - w)
-          next = rectQuad(newLeft, newTop, w, h)
-        }
-      } else {
-        // STRICT SINGLE-AXIS EDGE DRAG:
-        // Left/Right edges move ONLY horizontally (top & bottom stay 100% still).
-        // Top/Bottom edges move ONLY vertically (left & right stay 100% still).
-        if (edge === 'left') {
-          const maxLeftTl = Math.max(0, s.tr.x - MIN_BOX_SIZE)
-          const maxLeftBl = Math.max(0, s.br.x - MIN_BOX_SIZE)
-          const clampedDx = Math.min(
-            Math.max(dxNat, -Math.min(s.tl.x, s.bl.x)),
-            Math.min(maxLeftTl - s.tl.x, maxLeftBl - s.bl.x),
-          )
-          const candidate: Quad = {
-            ...s,
-            tl: { x: clampX(s.tl.x + clampedDx, 0, maxLeftTl), y: s.tl.y },
-            bl: { x: clampX(s.bl.x + clampedDx, 0, maxLeftBl), y: s.bl.y },
-          }
-          next = isConvexQuad(candidate) ? candidate : quad
-        } else if (edge === 'right') {
-          const minRightTr = Math.min(layout.natW, s.tl.x + MIN_BOX_SIZE)
-          const minRightBr = Math.min(layout.natW, s.bl.x + MIN_BOX_SIZE)
-          const clampedDx = Math.max(
-            Math.min(dxNat, layout.natW - Math.max(s.tr.x, s.br.x)),
-            Math.max(minRightTr - s.tr.x, minRightBr - s.br.x),
-          )
-          const candidate: Quad = {
-            ...s,
-            tr: { x: clampX(s.tr.x + clampedDx, minRightTr, layout.natW), y: s.tr.y },
-            br: { x: clampX(s.br.x + clampedDx, minRightBr, layout.natW), y: s.br.y },
-          }
-          next = isConvexQuad(candidate) ? candidate : quad
-        } else if (edge === 'top') {
-          const maxTopTl = Math.max(0, s.bl.y - MIN_BOX_SIZE)
-          const maxTopTr = Math.max(0, s.br.y - MIN_BOX_SIZE)
-          const clampedDy = Math.min(
-            Math.max(dyNat, -Math.min(s.tl.y, s.tr.y)),
-            Math.min(maxTopTl - s.tl.y, maxTopTr - s.tr.y),
-          )
-          const candidate: Quad = {
-            ...s,
-            tl: { x: s.tl.x, y: clampY(s.tl.y + clampedDy, 0, maxTopTl) },
-            tr: { x: s.tr.x, y: clampY(s.tr.y + clampedDy, 0, maxTopTr) },
-          }
-          next = isConvexQuad(candidate) ? candidate : quad
-        } else {
-          // bottom edge
-          const minBotBl = Math.min(layout.natH, s.tl.y + MIN_BOX_SIZE)
-          const minBotBr = Math.min(layout.natH, s.tr.y + MIN_BOX_SIZE)
-          const clampedDy = Math.max(
-            Math.min(dyNat, layout.natH - Math.max(s.bl.y, s.br.y)),
-            Math.max(minBotBl - s.bl.y, minBotBr - s.br.y),
-          )
-          const candidate: Quad = {
-            ...s,
-            bl: { x: s.bl.x, y: clampY(s.bl.y + clampedDy, minBotBl, layout.natH) },
-            br: { x: s.br.x, y: clampY(s.br.y + clampedDy, minBotBr, layout.natH) },
-          }
-          next = isConvexQuad(candidate) ? candidate : quad
+          return rectQuad(newLeft, newTop, w, h)
         }
       }
-    } else {
-      const corner = d.handle as Corner
-      if (lockedAspectRatio) {
-        const opposite = { tl: 'br', tr: 'bl', br: 'tl', bl: 'tr' }[corner] as Corner
-        const anchor = s[opposite]
-        const dirX = corner === 'tr' || corner === 'br' ? 1 : -1
-        const dirY = corner === 'bl' || corner === 'br' ? 1 : -1
 
-        const maxW = dirX > 0 ? layout.natW - anchor.x : anchor.x
-        const maxH = dirY > 0 ? layout.natH - anchor.y : anchor.y
-        const maxBoxW = Math.min(maxW, maxH * lockedAspectRatio)
-        const minBoxW = Math.min(maxBoxW, Math.max(MIN_BOX_SIZE, MIN_BOX_SIZE * lockedAspectRatio))
-
-        const pointerX = s[corner].x + dxNat
-        const pointerY = s[corner].y + dyNat
-        const rawW = (pointerX - anchor.x) * dirX
-        const rawH = (pointerY - anchor.y) * dirY
-        const desiredW = Math.max(rawW, rawH * lockedAspectRatio)
-        const w = Math.min(maxBoxW, Math.max(minBoxW, desiredW))
-        const h = w / lockedAspectRatio
-
-        const newLeft = dirX > 0 ? anchor.x : anchor.x - w
-        const newTop = dirY > 0 ? anchor.y : anchor.y - h
-        next = rectQuad(newLeft, newTop, w, h)
-      } else if (rectangular) {
-        // Free-size rectangle (Passport Photo): opposite corner stays anchored,
-        // horizontal & vertical sides move independently without skewing.
-        const left = Math.min(s.tl.x, s.bl.x)
-        const right = Math.max(s.tr.x, s.br.x)
-        const top = Math.min(s.tl.y, s.tr.y)
-        const bottom = Math.max(s.bl.y, s.br.y)
-
-        let nextLeft = left
-        let nextRight = right
-        let nextTop = top
-        let nextBottom = bottom
-
-        if (corner === 'tl' || corner === 'bl') {
-          nextLeft = clampX(left + dxNat, 0, Math.max(0, right - MIN_BOX_SIZE))
-        } else {
-          nextRight = clampX(right + dxNat, Math.min(layout.natW, left + MIN_BOX_SIZE), layout.natW)
+      // STRICT SINGLE-AXIS EDGE DRAG
+      if (edge === 'left') {
+        const maxLeftTl = Math.max(0, s.tr.x - MIN_BOX_SIZE)
+        const maxLeftBl = Math.max(0, s.br.x - MIN_BOX_SIZE)
+        const clampedDx = Math.min(
+          Math.max(dxNat, -Math.min(s.tl.x, s.bl.x)),
+          Math.min(maxLeftTl - s.tl.x, maxLeftBl - s.bl.x),
+        )
+        const candidate: Quad = {
+          ...s,
+          tl: { x: clampX(s.tl.x + clampedDx, 0, maxLeftTl), y: s.tl.y },
+          bl: { x: clampX(s.bl.x + clampedDx, 0, maxLeftBl), y: s.bl.y },
         }
-        if (corner === 'tl' || corner === 'tr') {
-          nextTop = clampY(top + dyNat, 0, Math.max(0, bottom - MIN_BOX_SIZE))
-        } else {
-          nextBottom = clampY(bottom + dyNat, Math.min(layout.natH, top + MIN_BOX_SIZE), layout.natH)
-        }
-        next = rectQuad(nextLeft, nextTop, nextRight - nextLeft, nextBottom - nextTop)
-      } else {
-        // Free 4-corner perspective adjustment for ID documents.
-        const moved = {
-          x: clampX(s[corner].x + dxNat),
-          y: clampY(s[corner].y + dyNat),
-        }
-        const candidate: Quad = { ...s, [corner]: moved }
-        next = isConvexQuad(candidate) ? candidate : quad
+        return isConvexQuad(candidate) ? candidate : current
       }
+      if (edge === 'right') {
+        const minRightTr = Math.min(layout.natW, s.tl.x + MIN_BOX_SIZE)
+        const minRightBr = Math.min(layout.natW, s.bl.x + MIN_BOX_SIZE)
+        const clampedDx = Math.max(
+          Math.min(dxNat, layout.natW - Math.max(s.tr.x, s.br.x)),
+          Math.max(minRightTr - s.tr.x, minRightBr - s.br.x),
+        )
+        const candidate: Quad = {
+          ...s,
+          tr: { x: clampX(s.tr.x + clampedDx, minRightTr, layout.natW), y: s.tr.y },
+          br: { x: clampX(s.br.x + clampedDx, minRightBr, layout.natW), y: s.br.y },
+        }
+        return isConvexQuad(candidate) ? candidate : current
+      }
+      if (edge === 'top') {
+        const maxTopTl = Math.max(0, s.bl.y - MIN_BOX_SIZE)
+        const maxTopTr = Math.max(0, s.br.y - MIN_BOX_SIZE)
+        const clampedDy = Math.min(
+          Math.max(dyNat, -Math.min(s.tl.y, s.tr.y)),
+          Math.min(maxTopTl - s.tl.y, maxTopTr - s.tr.y),
+        )
+        const candidate: Quad = {
+          ...s,
+          tl: { x: s.tl.x, y: clampY(s.tl.y + clampedDy, 0, maxTopTl) },
+          tr: { x: s.tr.x, y: clampY(s.tr.y + clampedDy, 0, maxTopTr) },
+        }
+        return isConvexQuad(candidate) ? candidate : current
+      }
+      const minBotBl = Math.min(layout.natH, s.tl.y + MIN_BOX_SIZE)
+      const minBotBr = Math.min(layout.natH, s.tr.y + MIN_BOX_SIZE)
+      const clampedDy = Math.max(
+        Math.min(dyNat, layout.natH - Math.max(s.bl.y, s.br.y)),
+        Math.max(minBotBl - s.bl.y, minBotBr - s.br.y),
+      )
+      const candidate: Quad = {
+        ...s,
+        bl: { x: s.bl.x, y: clampY(s.bl.y + clampedDy, minBotBl, layout.natH) },
+        br: { x: s.br.x, y: clampY(s.br.y + clampedDy, minBotBr, layout.natH) },
+      }
+      return isConvexQuad(candidate) ? candidate : current
     }
 
+    const corner = d.handle as Corner
+    if (lockedAspectRatio) {
+      const opposite = { tl: 'br', tr: 'bl', br: 'tl', bl: 'tr' }[corner] as Corner
+      const anchor = s[opposite]
+      const dirX = corner === 'tr' || corner === 'br' ? 1 : -1
+      const dirY = corner === 'bl' || corner === 'br' ? 1 : -1
+
+      const maxW = dirX > 0 ? layout.natW - anchor.x : anchor.x
+      const maxH = dirY > 0 ? layout.natH - anchor.y : anchor.y
+      const maxBoxW = Math.min(maxW, maxH * lockedAspectRatio)
+      const minBoxW = Math.min(maxBoxW, Math.max(MIN_BOX_SIZE, MIN_BOX_SIZE * lockedAspectRatio))
+
+      const pointerX = s[corner].x + dxNat
+      const pointerY = s[corner].y + dyNat
+      const rawW = (pointerX - anchor.x) * dirX
+      const rawH = (pointerY - anchor.y) * dirY
+      const desiredW = Math.max(rawW, rawH * lockedAspectRatio)
+      const w = Math.min(maxBoxW, Math.max(minBoxW, desiredW))
+      const h = w / lockedAspectRatio
+
+      const newLeft = dirX > 0 ? anchor.x : anchor.x - w
+      const newTop = dirY > 0 ? anchor.y : anchor.y - h
+      return rectQuad(newLeft, newTop, w, h)
+    }
+
+    if (rectangular) {
+      const left = Math.min(s.tl.x, s.bl.x)
+      const right = Math.max(s.tr.x, s.br.x)
+      const top = Math.min(s.tl.y, s.tr.y)
+      const bottom = Math.max(s.bl.y, s.br.y)
+
+      let nextLeft = left
+      let nextRight = right
+      let nextTop = top
+      let nextBottom = bottom
+
+      if (corner === 'tl' || corner === 'bl') {
+        nextLeft = clampX(left + dxNat, 0, Math.max(0, right - MIN_BOX_SIZE))
+      } else {
+        nextRight = clampX(right + dxNat, Math.min(layout.natW, left + MIN_BOX_SIZE), layout.natW)
+      }
+      if (corner === 'tl' || corner === 'tr') {
+        nextTop = clampY(top + dyNat, 0, Math.max(0, bottom - MIN_BOX_SIZE))
+      } else {
+        nextBottom = clampY(bottom + dyNat, Math.min(layout.natH, top + MIN_BOX_SIZE), layout.natH)
+      }
+      return rectQuad(nextLeft, nextTop, nextRight - nextLeft, nextBottom - nextTop)
+    }
+
+    const moved = {
+      x: clampX(s[corner].x + dxNat),
+      y: clampY(s[corner].y + dyNat),
+    }
+    const candidate: Quad = { ...s, [corner]: moved }
+    return isConvexQuad(candidate) ? candidate : current
+  }
+
+  const flushPendingDrag = () => {
+    rafRef.current = null
+    const pt = pendingPointerRef.current
+    if (!pt || !drag.current) return
+    pendingPointerRef.current = null
+    const next = computeDragQuad(pt.x, pt.y)
+    if (!next) return
+    quadRef.current = next
     setQuad(next)
     onChange(next)
   }
 
+  const startDrag = (handle: Handle, e: React.PointerEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+    drag.current = {
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      startQuad: quadRef.current,
+    }
+    setActiveHandle(handle)
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!drag.current || !layout.ready) return
+    pendingPointerRef.current = { x: e.clientX, y: e.clientY }
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(flushPendingDrag)
+    }
+  }
+
   const onPointerUp = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    if (pendingPointerRef.current && drag.current) {
+      const next = computeDragQuad(pendingPointerRef.current.x, pendingPointerRef.current.y)
+      if (next) {
+        quadRef.current = next
+        setQuad(next)
+        onChange(next)
+      }
+    }
+    pendingPointerRef.current = null
     drag.current = null
     setActiveHandle(null)
   }
 
-  // Draw live 2.6× circular magnifier loupe when dragging any corner OR edge.
+  // Draw live 2.6× circular magnifier loupe from compact pre-decoded canvas (sub-millisecond).
   useEffect(() => {
     if ((!activeCorner && !activeEdge) || !layout.ready) return
     const canvas = loupeCanvasRef.current
+    const cache = loupeCacheRef.current
     const img = imgRef.current
-    if (!canvas || !img) return
+    if (!canvas || (!cache && !img)) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
@@ -401,16 +477,18 @@ export function CropEditor({
 
     const size = canvas.width
     const zoom = 2.6
-    const srcSpan = (size / layout.scale) / zoom
-    const sx = pt.x - srcSpan / 2
-    const sy = pt.y - srcSpan / 2
+    const srcSpan = size / layout.scale / zoom
+    const sourceEl = cache ? cache.canvas : img!
+    const sourceScale = cache ? cache.scale : 1
+    const sx = (pt.x - srcSpan / 2) * sourceScale
+    const sy = (pt.y - srcSpan / 2) * sourceScale
+    const sw = srcSpan * sourceScale
 
-    ctx.clearRect(0, 0, size, size)
     ctx.fillStyle = '#0f111a'
     ctx.fillRect(0, 0, size, size)
     ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(img, sx, sy, srcSpan, srcSpan, 0, 0, size, size)
+    ctx.imageSmoothingQuality = 'medium'
+    ctx.drawImage(sourceEl, sx, sy, sw, sw, 0, 0, size, size)
 
     const half = size / 2
     ctx.strokeStyle = 'rgba(255,255,255,0.92)'
@@ -445,6 +523,7 @@ export function CropEditor({
     bl: toDisplay(quad.bl),
   }
   const polyPoints = `${dPts.tl.x},${dPts.tl.y} ${dPts.tr.x},${dPts.tr.y} ${dPts.br.x},${dPts.br.y} ${dPts.bl.x},${dPts.bl.y}`
+  const scrimPath = `M 0 0 H ${layout.cw} V ${layout.ch} H 0 Z M ${dPts.tl.x} ${dPts.tl.y} L ${dPts.tr.x} ${dPts.tr.y} L ${dPts.br.x} ${dPts.br.y} L ${dPts.bl.x} ${dPts.bl.y} Z`
 
   const valid = isConvexQuad(quad)
   const strokeColor = !valid ? '#DB7532' : activeHandle ? '#029E76' : '#FFFFFF'
@@ -505,29 +584,16 @@ export function CropEditor({
         ref={imgRef}
         src={src}
         alt="Captured document"
+        decoding="async"
         className="pointer-events-none absolute left-0 top-0 h-full w-full object-contain p-4"
         crossOrigin="anonymous"
       />
 
       {layout.ready && (
         <>
-          {/* Dark scrim outside crop frame + 3×3 alignment grid + border + L-brackets */}
+          {/* Fast evenodd vector scrim + 3×3 alignment grid + border + L-brackets */}
           <svg className="pointer-events-none absolute inset-0 h-full w-full">
-            <defs>
-              <mask id="quad-mask">
-                <rect x="0" y="0" width="100%" height="100%" fill="white" />
-                <polygon points={polyPoints} fill="black" />
-              </mask>
-            </defs>
-
-            <rect
-              x="0"
-              y="0"
-              width="100%"
-              height="100%"
-              fill="rgba(10, 12, 24, 0.62)"
-              mask="url(#quad-mask)"
-            />
+            <path d={scrimPath} fill="rgba(10, 12, 24, 0.62)" fillRule="evenodd" />
 
             {gridLines.map((line, i) => (
               <line
@@ -557,7 +623,6 @@ export function CropEditor({
               strokeLinejoin="round"
             />
 
-            {/* Highlight ONLY the active edge line when sliding a single side */}
             {activeEdge && (() => {
               const [c1, c2] = EDGE_CORNERS[activeEdge]
               return (
@@ -622,22 +687,19 @@ export function CropEditor({
             })}
           </svg>
 
-          {/* Visual centered edge pill handles */}
+          {/* Hardware-accelerated centered edge pill handles */}
           {(Object.keys(EDGE_CORNERS) as Edge[]).map((edge) => {
             const [c1, c2] = EDGE_CORNERS[edge]
-            const mid = {
-              x: (dPts[c1].x + dPts[c2].x) / 2,
-              y: (dPts[c1].y + dPts[c2].y) / 2,
-            }
+            const midX = (dPts[c1].x + dPts[c2].x) / 2 - HANDLE_HIT / 2
+            const midY = (dPts[c1].y + dPts[c2].y) / 2 - HANDLE_HIT / 2
             const horizontal = edge === 'top' || edge === 'bottom'
             const isActive = activeHandle === edge
             return (
               <div
                 key={edge}
-                className="absolute flex touch-none items-center justify-center"
+                className="absolute left-0 top-0 flex touch-none items-center justify-center will-change-transform"
                 style={{
-                  left: mid.x - HANDLE_HIT / 2,
-                  top: mid.y - HANDLE_HIT / 2,
+                  transform: `translate3d(${midX}px, ${midY}px, 0)`,
                   height: HANDLE_HIT,
                   width: HANDLE_HIT,
                   cursor: horizontal ? 'ns-resize' : 'ew-resize',
@@ -659,16 +721,17 @@ export function CropEditor({
             )
           })}
 
-          {/* Corner touch grips (highest priority hit target) */}
+          {/* Hardware-accelerated corner touch grips */}
           {corners.map((c) => {
             const isActive = activeCorner === c
+            const tx = dPts[c].x - HANDLE_HIT / 2
+            const ty = dPts[c].y - HANDLE_HIT / 2
             return (
               <div
                 key={c}
-                className="absolute flex touch-none items-center justify-center"
+                className="absolute left-0 top-0 flex touch-none items-center justify-center will-change-transform"
                 style={{
-                  left: dPts[c].x - HANDLE_HIT / 2,
-                  top: dPts[c].y - HANDLE_HIT / 2,
+                  transform: `translate3d(${tx}px, ${ty}px, 0)`,
                   height: HANDLE_HIT,
                   width: HANDLE_HIT,
                   cursor: CORNER_CURSORS[c],
@@ -702,7 +765,7 @@ export function CropEditor({
           {(activeCorner || activeEdge) && (
             <div
               className={`pointer-events-none absolute top-3 z-20 overflow-hidden rounded-full border-2 border-white shadow-[0_8px_28px_rgba(0,0,0,0.6)] ring-2 ring-[#029E76] ${
-                loupeOnRight ? 'right-16' : 'left-3'
+                loupeOnRight ? 'right-3' : 'left-3'
               }`}
               style={{ width: 112, height: 112 }}
             >
