@@ -314,7 +314,7 @@ export function DashboardScreen({
   return (
     <main className="flex min-h-[100dvh] flex-col bg-[#f4f5fb]/55 text-[#141413]">
       {/* Compact Sticky Top Bar with Inline Export Size Dropdown */}
-      <header className="sticky top-0 z-10 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <Button
@@ -547,7 +547,7 @@ export function DashboardScreen({
                         />
 
                         {/* White Front Folder Sheet */}
-                        <div className="relative z-10 -mt-3 flex flex-1 flex-col justify-between gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-3 shadow-[0_6px_20px_rgba(9,29,189,0.06)] transition-all group-hover:border-[#091DBD]/35 group-hover:shadow-[0_10px_28px_rgba(9,29,189,0.11)] sm:p-3.5">
+                        <div className="relative z-[3] -mt-3 flex flex-1 flex-col justify-between gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-3 shadow-[0_6px_20px_rgba(9,29,189,0.06)] transition-all group-hover:border-[#091DBD]/35 group-hover:shadow-[0_10px_28px_rgba(9,29,189,0.11)] sm:p-3.5">
                           <div className="flex h-20 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#cfd6f0] bg-[#f4f5fb]/75 px-2 text-center transition-colors group-hover:border-[#091DBD]/45 group-hover:bg-[#f0f3ff] sm:h-24">
                             <span
                               className={cn(
@@ -604,7 +604,7 @@ export function DashboardScreen({
                       {/* White Front Folder Sheet */}
                       <div
                         className={cn(
-                          'relative z-10 -mt-3 flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-[0_6px_22px_rgba(9,29,189,0.07)] transition-shadow hover:shadow-[0_10px_28px_rgba(9,29,189,0.12)]',
+                          'relative z-[3] -mt-3 flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-[0_6px_22px_rgba(9,29,189,0.07)] transition-shadow hover:shadow-[0_10px_28px_rgba(9,29,189,0.12)]',
                           complete ? 'border-[#029E76]/40' : 'border-[#DB7532]/45',
                         )}
                       >
@@ -1106,7 +1106,7 @@ export function DashboardScreen({
                   </span>
                 }
               />
-              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_24px_rgba(9,29,189,0.08)]">
+              <div className="relative z-[3] -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_24px_rgba(9,29,189,0.08)]">
                 <div className="mb-4 grid grid-cols-3 gap-2.5">
                   <div className="rounded-xl bg-[#f4f5fb] p-2.5 text-center">
                     <p className="text-xl font-bold tabular-nums text-[#091DBD]">
@@ -1151,7 +1151,7 @@ export function DashboardScreen({
       </div>
 
       {/* Ultra-Clean Single-Row Mobile & Tablet Sticky Footer (< lg) */}
-      <footer className="sticky bottom-0 z-10 border-t border-[#e8eaf6] bg-white/95 px-3.5 pb-[max(0.7rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur lg:hidden">
+      <footer className="sticky bottom-0 z-30 border-t border-[#e8eaf6] bg-white/95 px-3.5 pb-[max(0.7rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur lg:hidden">
         <div className="mx-auto flex w-full max-w-2xl items-center gap-2.5">
           <Button
             type="button"

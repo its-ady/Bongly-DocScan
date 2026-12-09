@@ -84,7 +84,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <main className="flex min-h-[100dvh] flex-col bg-[#f4f5fb]/50 text-[#141413]">
-      <header className="sticky top-0 z-10 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-4xl items-center gap-2 px-4 py-3 sm:px-6">
           <Button
             variant="ghost"
@@ -105,7 +105,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             {/* Auto-Enhance Default (Color-Only) */}
             <section className="flex flex-col">
               <FolderTabHeader label={t.autoEnhanceTitle} colorHex="#029E76" />
-              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
+              <div className="relative z-[3] -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#029E76]/15 text-[#029E76]">
@@ -171,7 +171,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   </span>
                 }
               />
-              <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
+              <div className="relative z-[3] -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
                 <p className="text-xs text-[#5a5a6a]">{t.storageDesc}</p>
 
                 {/* Storage Usage Meter */}
@@ -212,7 +212,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           {/* Right Column: Default Export Size */}
           <section className="flex flex-col">
             <FolderTabHeader label={t.defaultExportSize} colorHex="#091DBD" />
-            <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
+            <div className="relative z-[3] -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_6px_22px_rgba(9,29,189,0.05)]">
               <p className="mb-4 text-xs leading-relaxed text-[#5a5a6a]">
                 {t.defaultExportSizeDesc}
               </p>

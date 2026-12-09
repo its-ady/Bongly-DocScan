@@ -65,7 +65,7 @@ export function ToolsWorkspace({
   return (
     <main className="flex min-h-[100dvh] flex-col bg-[#f4f5fb]/60 text-[#141413]">
       {/* Sticky Compact Header */}
-      <header className="sticky top-0 z-20 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3.5 py-2.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <Button

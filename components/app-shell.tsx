@@ -131,12 +131,18 @@ function ActiveSessionShell() {
   )
 }
 
+type HomeView =
+  | { name: 'home' }
+  | { name: 'settings' }
+  | { name: 'tool'; toolId: ToolId; initialPdf?: File }
+  | { name: 'scan'; docId: 'image-tools' | 'others' }
+
 function Shell() {
   const { hasSession, hydrated } = useSession()
-  const [homeTool, setHomeTool] = useState<{ toolId: ToolId; initialPdf?: File } | null>(null)
+  const [homeView, setHomeView] = useState<HomeView>({ name: 'home' })
 
-  const closeHomeTool = useCallback(() => setHomeTool(null), [])
-  useBackButton(!hasSession && homeTool !== null, closeHomeTool)
+  const closeHomeSubView = useCallback(() => setHomeView({ name: 'home' }), [])
+  useBackButton(!hasSession && homeView.name !== 'home', closeHomeSubView)
 
   // Show a lightweight loading skeleton while restoring a saved session.
   if (!hydrated) {
@@ -156,18 +162,49 @@ function Shell() {
   }
 
   if (!hasSession) {
-    if (homeTool) {
+    if (homeView.name === 'settings') {
+      return <SettingsScreen onBack={closeHomeSubView} />
+    }
+    if (homeView.name === 'scan') {
       return (
-        <ToolsWorkspace
-          activeTool={homeTool.toolId}
-          initialPdf={homeTool.initialPdf}
-          onChangeTool={(toolId) => setHomeTool({ toolId })}
-          onSignPdf={(pdfFile) => setHomeTool({ toolId: 'pdf-signer', initialPdf: pdfFile })}
-          onBack={closeHomeTool}
+        <Scanner
+          key={`standalone:${homeView.docId}`}
+          docId={homeView.docId}
+          standalone
+          onExit={closeHomeSubView}
+          onScanDoc={(docId) => {
+            if (docId === 'image-tools' || docId === 'others') {
+              setHomeView({ name: 'scan', docId })
+            } else {
+              closeHomeSubView()
+            }
+          }}
+          onSignPdf={(pdfFile) =>
+            setHomeView({ name: 'tool', toolId: 'pdf-signer', initialPdf: pdfFile })
+          }
         />
       )
     }
-    return <HomeScreen onOpenTool={(toolId) => setHomeTool({ toolId })} />
+    if (homeView.name === 'tool') {
+      return (
+        <ToolsWorkspace
+          activeTool={homeView.toolId}
+          initialPdf={homeView.initialPdf}
+          onChangeTool={(toolId) => setHomeView({ name: 'tool', toolId })}
+          onSignPdf={(pdfFile) =>
+            setHomeView({ name: 'tool', toolId: 'pdf-signer', initialPdf: pdfFile })
+          }
+          onBack={closeHomeSubView}
+        />
+      )
+    }
+    return (
+      <HomeScreen
+        onOpenTool={(toolId) => setHomeView({ name: 'tool', toolId })}
+        onOpenSettings={() => setHomeView({ name: 'settings' })}
+        onQuickScan={(docId) => setHomeView({ name: 'scan', docId })}
+      />
+    )
   }
 
   return <ActiveSessionShell />

@@ -919,7 +919,7 @@ export function ImageToPdfTool({
                       type="button"
                       aria-label="Resize image"
                       onPointerDown={(e) => onPointerDownImage(e, img.id, 'resize')}
-                      className="absolute -bottom-4 -right-4 z-50 flex h-9 w-9 cursor-se-resize touch-none items-center justify-center rounded-full border-2 border-white bg-[#091DBD] text-white shadow-md active:scale-110"
+                      className="absolute -bottom-4 -right-4 z-10 flex h-9 w-9 cursor-se-resize touch-none items-center justify-center rounded-full border-2 border-white bg-[#091DBD] text-white shadow-md active:scale-110"
                     >
                       <Maximize2 className="h-4 w-4 rotate-90" />
                     </button>

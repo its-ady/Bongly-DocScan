@@ -7,7 +7,10 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Scan,
+  Settings,
   Trash2,
+  UserSquare2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -39,8 +42,12 @@ function formatSessionTime(timestamp: number): string {
 
 export function HomeScreen({
   onOpenTool,
+  onOpenSettings,
+  onQuickScan,
 }: {
   onOpenTool: (tool: ToolId) => void
+  onOpenSettings: () => void
+  onQuickScan: (docId: 'image-tools' | 'others') => void
 }) {
   const {
     startSession,
@@ -65,7 +72,7 @@ export function HomeScreen({
   return (
     <main className="flex min-h-[100dvh] flex-col bg-white text-[#141413]">
       {/* Minimal Sticky Navbar */}
-      <header className="sticky top-0 z-10 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[#e8eaf6] bg-white/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Image
@@ -82,19 +89,32 @@ export function HomeScreen({
             </span>
           </div>
 
-          {canInstallPwa && (
-            <button
+          <div className="flex items-center gap-2">
+            {canInstallPwa && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await installPwa()
+                  if (ok) toast.success('Bongly DocScan installed!')
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#029E76]/30 bg-[#029E76]/10 px-3.5 py-1.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t.installApp}
+              </button>
+            )}
+            <Button
               type="button"
-              onClick={async () => {
-                const ok = await installPwa()
-                if (ok) toast.success('Bongly DocScan installed!')
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#029E76]/30 bg-[#029E76]/10 px-3.5 py-1.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
+              variant="ghost"
+              size="icon"
+              onClick={onOpenSettings}
+              aria-label={t.settings}
+              title={t.settings}
+              className="h-9 w-9 shrink-0 rounded-full border border-[#e0e4f8] bg-white text-[#141413] shadow-2xs transition-colors hover:border-[#091DBD]/40 hover:bg-[#f4f5fb] hover:text-[#091DBD]"
             >
-              <Download className="h-3.5 w-3.5" />
-              {t.installApp}
-            </button>
-          )}
+              <Settings className="h-4.5 w-4.5" />
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -125,7 +145,7 @@ export function HomeScreen({
                     </span>
                   }
                 />
-                <div className="relative z-10 -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_8px_30px_rgba(9,29,189,0.08)] sm:p-7">
+                <div className="relative z-[3] -mt-3 rounded-2xl border border-[#e0e4f8] bg-white p-5 shadow-[0_8px_30px_rgba(9,29,189,0.08)] sm:p-7">
                   <form
                     className="flex flex-col gap-4"
                     onSubmit={(e) => {
@@ -134,22 +154,21 @@ export function HomeScreen({
                     }}
                   >
                     <div className="flex flex-col gap-2">
-                      <Label
-                        htmlFor="customer-name"
-                        className="text-sm font-semibold text-[#141413]"
-                      >
+                      <Label htmlFor="customer-name" className="sr-only">
                         {t.customerName}
                       </Label>
+                      <p className="px-1 text-xs font-medium text-[#5a5a6a]">
+                        {t.customerNameHint}
+                      </p>
                       <Input
                         id="customer-name"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder={t.customerNamePlaceholder}
+                        placeholder={t.customerName}
                         autoComplete="off"
                         autoFocus
                         className="h-12 rounded-full border-[#e0e4f8] bg-[#f4f5fb] px-5 text-base text-[#141413] placeholder:text-[#5a5a6a]/70 focus-visible:border-[#091DBD] focus-visible:bg-white"
                       />
-                      <p className="px-1 text-xs text-[#5a5a6a]">{t.customerNameHint}</p>
                     </div>
 
                     <div className="border-t border-dashed border-[#dde2f5] pt-3.5">
@@ -164,6 +183,35 @@ export function HomeScreen({
                     </div>
                   </form>
                 </div>
+              </div>
+
+              {/* Direct Shortcut Pills (Option 2: No customer session required) */}
+              <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onQuickScan('image-tools')}
+                  className="group flex items-center justify-center gap-2 rounded-full border border-[#DB7532]/45 bg-white px-3 py-2.5 text-left shadow-[0_4px_16px_rgba(219,117,50,0.08)] transition-all hover:border-[#DB7532] hover:bg-[#DB7532]/5 hover:shadow-[0_6px_20px_rgba(219,117,50,0.14)] active:scale-[0.98] sm:gap-2.5 sm:px-4"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#DB7532]/15 text-[#DB7532] transition-transform group-hover:scale-105">
+                    <UserSquare2 className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="truncate text-xs font-bold text-[#141413] sm:text-sm">
+                    Passport Photo
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onQuickScan('others')}
+                  className="group flex items-center justify-center gap-2 rounded-full border border-[#029E76]/45 bg-white px-3 py-2.5 text-left shadow-[0_4px_16px_rgba(2,158,118,0.08)] transition-all hover:border-[#029E76] hover:bg-[#029E76]/5 hover:shadow-[0_6px_20px_rgba(2,158,118,0.14)] active:scale-[0.98] sm:gap-2.5 sm:px-4"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#029E76]/15 text-[#029E76] transition-transform group-hover:scale-105">
+                    <Scan className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="truncate text-xs font-bold text-[#141413] sm:text-sm">
+                    Quick Doc Scan
+                  </span>
+                </button>
               </div>
             </div>
           </div>

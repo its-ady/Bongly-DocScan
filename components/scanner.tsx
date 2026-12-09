@@ -119,12 +119,21 @@ interface Props {
   docId: DocId
   initialSide?: 'front' | 'back'
   initialRecrop?: InitialRecropConfig
+  standalone?: boolean
   onExit: () => void
   onScanDoc: (docId: DocId) => void
   onSignPdf?: (file: File) => void
 }
 
-export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, onSignPdf }: Props) {
+export function Scanner({
+  docId,
+  initialSide,
+  initialRecrop,
+  standalone = false,
+  onExit,
+  onScanDoc,
+  onSignPdf,
+}: Props) {
   const config = getDocConfig(docId)
   const {
     customerName,
@@ -135,6 +144,11 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
     autoEnhanceDefault,
     t,
   } = useSession()
+
+  const effectiveCustomerName =
+    customerName.trim() || (docId === 'image-tools' ? 'Passport' : 'QuickScan')
+  const headerTitle =
+    standalone && docId === 'others' ? 'Quick Doc Scan' : t.docNames[docId]
 
   const startSideIdx = initialSide ? Math.max(0, config.sides.indexOf(initialSide)) : 0
   const [sideIndex, setSideIndex] = useState(startSideIdx)
@@ -804,7 +818,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
       )
       return {
         blob,
-        filename: imageFileName(customerName, outputSrc),
+        filename: imageFileName(effectiveCustomerName, outputSrc),
         notice: usedJpegFallback
           ? 'PNG exceeds the target size limit — saved as JPG instead.'
           : undefined,
@@ -812,9 +826,9 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
     }
     if (docId === 'others') {
       const blob = await buildOthersPdf(arrangedImages, exportSize)
-      return { blob, filename: pdfFileName(customerName, 'others') }
+      return { blob, filename: pdfFileName(effectiveCustomerName, 'others') }
     }
-    return buildSingleDocFile(customerName, docId, docs[docId], exportSize)
+    return buildSingleDocFile(effectiveCustomerName, docId, docs[docId], exportSize)
   }
 
   const handleSavePdf = async () => {
@@ -823,9 +837,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
       const { blob, filename, notice } = await buildCurrentOutput()
       triggerDownload(blob, filename)
       if (notice) toast.message(notice)
-      toast.success(
-        `${t.docNames[docId]} saved (${formatBytes(blob.size)})`,
-      )
+      toast.success(`${headerTitle} saved (${formatBytes(blob.size)})`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not generate the export.'
       toast.error(message)
@@ -839,7 +851,11 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
     try {
       const { blob, filename, notice } = await buildCurrentOutput()
       if (notice) toast.message(notice)
-      const outcome = await shareFileBlob(blob, filename, `${customerName} - ${t.docNames[docId]}`)
+      const outcome = await shareFileBlob(
+        blob,
+        filename,
+        `${effectiveCustomerName} - ${headerTitle}`,
+      )
       if (outcome === 'downloaded') {
         toast.success(`Saved ${filename} (${formatBytes(blob.size)})`)
       }
@@ -953,7 +969,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
         <PassportSheetEditor
           key={`${passportSrc}:${lockedSpecId}`}
           src={passportSrc}
-          customerName={customerName}
+          customerName={effectiveCustomerName}
           specId={lockedSpecId}
           onRecrop={() => void handleRecropFromSheet()}
           onBack={() => setPhase('done')}
@@ -981,7 +997,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
           </Button>
           <div className="flex min-w-0 flex-1 flex-col items-center text-center">
             <p className="truncate text-sm font-bold tracking-tight sm:text-base">
-              {t.docNames[docId]}
+              {headerTitle}
             </p>
             {phase !== 'done' && (
               <p className="text-[11px] font-medium text-white/65">{stepText}</p>
@@ -1197,12 +1213,12 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
             </div>
             <div>
               <h2 className="text-xl font-bold text-white">
-                {t.docNames[docId]} ready
+                {headerTitle} ready
               </h2>
               <p className="mt-1 text-sm text-white/70">
                 {docId === 'image-tools'
-                  ? `${imageFileName(customerName, previewSrc ?? (outputFormat.mimeType === 'image/png' ? 'data:image/png;,' : 'data:image/jpeg;,'))} is ready.`
-                  : `${pdfFileName(customerName, docId)} is ready.`}
+                  ? `${imageFileName(effectiveCustomerName, previewSrc ?? (outputFormat.mimeType === 'image/png' ? 'data:image/png;,' : 'data:image/jpeg;,'))} is ready.`
+                  : `${pdfFileName(effectiveCustomerName, docId)} is ready.`}
               </p>
             </div>
           </div>
@@ -1420,7 +1436,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
               </Button>
             </div>
 
-            {nextDoc ? (
+            {!standalone && nextDoc ? (
               <Button
                 onClick={() => onScanDoc(nextDoc.id)}
                 className="h-12 w-full rounded-full text-base font-semibold"
@@ -1437,7 +1453,7 @@ export function Scanner({ docId, initialSide, initialRecrop, onExit, onScanDoc, 
               }}
               className="h-12 w-full rounded-full text-white hover:bg-white/10 hover:text-white"
             >
-              Back to Dashboard
+              {standalone ? 'Back to Home' : 'Back to Dashboard'}
             </Button>
           </div>
         )}
