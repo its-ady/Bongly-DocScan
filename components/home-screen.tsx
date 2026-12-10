@@ -126,10 +126,10 @@ export function HomeScreen({
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
             {/* Left Intro */}
             <div className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left">
-              <h1 className="text-balance text-2xl font-bold tracking-tight text-[#141413] sm:text-3xl lg:text-4xl">
-                Fast <span className="text-[#091DBD]">ID & Passport</span> Scanner
+              <h1 className="text-[23px] font-bold tracking-tight text-[#141413] sm:text-3xl lg:text-[33px] lg:whitespace-nowrap">
+                Scan, <span className="text-[#091DBD]">Resize &amp; Print</span> Docs
               </h1>
-              <p className="mt-2.5 max-w-md text-pretty text-sm leading-relaxed text-[#5a5a6a] sm:text-[15px]">
+              <p className="mt-2.5 max-w-[34rem] text-pretty text-sm leading-relaxed text-[#5a5a6a] sm:text-[15px]">
                 {t.homeSubtitle}
               </p>
             </div>

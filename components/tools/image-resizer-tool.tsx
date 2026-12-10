@@ -29,7 +29,7 @@ import {
 } from '@/components/tools/tool-shared'
 import { ToolCropModal } from '@/components/tools/tool-crop-modal'
 import { formatBytes } from '@/lib/i18n'
-import { enhanceImage } from '@/lib/image-utils'
+import { enhanceImage, limitImageSize } from '@/lib/image-utils'
 import { safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import { useSession } from '@/lib/session-store'
 import { maxKBForExportSize, safeByteCeiling } from '@/lib/types'
@@ -40,7 +40,7 @@ import {
   loadImageFile,
   type LoadedImage,
 } from '@/lib/tool-image-engine'
-import { cn } from '@/lib/utils'
+import { cn, createSafeId } from '@/lib/utils'
 
 interface GovtPreset {
   id: string
@@ -111,11 +111,6 @@ interface ImageItem {
   error: string | null
 }
 
-let itemUid = 0
-function makeItemId() {
-  return `resimg-${++itemUid}-${Date.now()}`
-}
-
 export function ImageResizerTool({ customerName }: { customerName?: string }) {
   const { exportSize } = useSession()
   const [items, setItems] = useState<ImageItem[]>([])
@@ -136,6 +131,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [cropItemId, setCropItemId] = useState<string | null>(null)
+  const handleCloseCrop = useCallback(() => setCropItemId(null), [])
 
   const addMoreInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -168,7 +164,8 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           const item = itemsRef.current.find((curr) => curr.id === id)
           if (!item || item.enhancedPreviewUrl) continue
           try {
-            const enhancedDataUrl = await enhanceImage(item.previewUrl)
+            const safePreview = await limitImageSize(item.previewUrl, 1600)
+            const enhancedDataUrl = await enhanceImage(safePreview)
             if (cancelled) break
             setItems((prev) =>
               prev.map((curr) =>
@@ -237,7 +234,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
         dims = null
       }
       built.push({
-        id: makeItemId(),
+        id: createSafeId('resimg'),
         file: selected,
         previewUrl: URL.createObjectURL(selected),
         enhancedPreviewUrl: null,
@@ -1094,7 +1091,7 @@ export function ImageResizerTool({ customerName }: { customerName?: string }) {
           src={cropTarget.previewUrl}
           filename={cropTarget.file.name}
           defaultMode="free-rect"
-          onCancel={() => setCropItemId(null)}
+          onCancel={handleCloseCrop}
           onConfirm={({ file: croppedFile, width, height }) => {
             const targetId = cropTarget.id
             const nextUrl = URL.createObjectURL(croppedFile)

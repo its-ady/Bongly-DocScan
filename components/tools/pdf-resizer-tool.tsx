@@ -3,14 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
-  Download,
   FileDown,
   FileText,
   Info,
   Loader2,
-  Printer,
   RotateCcw,
-  Share2,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,26 +16,26 @@ import { Progress } from '@/components/ui/progress'
 import {
   FileDropZone,
   PDF_SIZE_PRESETS,
+  PdfExportActions,
+  PdfPasswordCard,
   TargetSizePicker,
   ToolErrorBanner,
   prefixedToolFilename,
+  type PdfExportActionType,
 } from '@/components/tools/tool-shared'
+import { isPdfFile } from '@/lib/file-utils'
 import { formatBytes } from '@/lib/i18n'
 import {
   compressPdf,
   type PdfCompressResult,
   type PdfCompressStage,
 } from '@/lib/pdf-compress'
-import { friendlyPdfError, isAbortError } from '@/lib/pdfjs'
+import { friendlyPdfError, isAbortError, isPasswordPdfError } from '@/lib/pdfjs'
 import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import { useSession } from '@/lib/session-store'
 import { maxKBForExportSize } from '@/lib/types'
 import { baseName } from '@/lib/tool-image-engine'
 import { cn } from '@/lib/utils'
-
-function isPdfFile(file: File) {
-  return file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
-}
 
 export function PdfResizerTool({ customerName }: { customerName?: string }) {
   const { exportSize } = useSession()
@@ -52,7 +49,11 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
   const [progress, setProgress] = useState(0)
   const [stage, setStage] = useState<PdfCompressStage>('inspect')
   const [result, setResult] = useState<(PdfCompressResult & { filename: string }) | null>(null)
+  const [actionBusy, setActionBusy] = useState<PdfExportActionType | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [passwordNeeded, setPasswordNeeded] = useState(false)
+  const [pdfPassword, setPdfPassword] = useState<string | undefined>(undefined)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
 
   useEffect(() => () => controllerRef.current?.abort(), [])
@@ -66,18 +67,23 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
     }
     setFile(selected)
     setError(null)
+    setPasswordNeeded(false)
+    setPdfPassword(undefined)
+    setPasswordError(null)
     setResult(null)
     setProgress(0)
   }, [])
 
-  const handleCompress = async () => {
+  const handleCompress = async (overridePassword?: string) => {
     if (!file || !targetBytes) return
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
 
+    const activePassword = overridePassword ?? pdfPassword
     setCompressing(true)
     setError(null)
+    setPasswordError(null)
     setResult(null)
     setProgress(4)
     setStage('inspect')
@@ -87,6 +93,7 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
       const output = await compressPdf(buffer, {
         targetBytes,
         keepText,
+        password: activePassword,
         signal: controller.signal,
         onProgress: (pct, nextStage) => {
           if (controller.signal.aborted) return
@@ -106,11 +113,21 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
               'pdf',
             )
 
+      if (overridePassword) setPdfPassword(overridePassword)
+      setPasswordNeeded(false)
+      setPasswordError(null)
       setResult({ ...output, filename })
       setProgress(100)
       toast.success('PDF compressed!')
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted) return
+      if (isPasswordPdfError(err)) {
+        setPasswordNeeded(true)
+        setPasswordError(
+          overridePassword ? 'Incorrect password. Please try again.' : null,
+        )
+        return
+      }
       setError(friendlyPdfError(err))
     } finally {
       if (controllerRef.current === controller) {
@@ -132,6 +149,9 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
     setFile(null)
     setResult(null)
     setError(null)
+    setPasswordNeeded(false)
+    setPdfPassword(undefined)
+    setPasswordError(null)
   }
 
   const stageLabel: Record<PdfCompressStage, string> = {
@@ -159,6 +179,25 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
           onFiles={handleFiles}
         />
         {error && <ToolErrorBanner message={error} />}
+      </div>
+    )
+  }
+
+  if (passwordNeeded) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+        <PdfPasswordCard
+          filename={file.name}
+          loading={compressing}
+          error={passwordError}
+          submitLabel="Unlock & Compress"
+          onSubmit={(pw) => void handleCompress(pw.trim())}
+          onCancel={() => {
+            handleCancel()
+            setPasswordNeeded(false)
+            setPasswordError(null)
+          }}
+        />
       </div>
     )
   }
@@ -240,7 +279,7 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
           <Button
             type="button"
             size="lg"
-            onClick={handleCompress}
+            onClick={() => void handleCompress()}
             disabled={!targetBytes || compressing}
             className="h-12 flex-1 rounded-full text-sm font-bold shadow-[0_6px_20px_rgba(9,29,189,0.22)]"
           >
@@ -329,44 +368,39 @@ export function PdfResizerTool({ customerName }: { customerName?: string }) {
               </div>
             </div>
 
-            {/* Print + Share + Download */}
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={async () => {
+            {/* Print + Share + Download (Shared Export Actions) */}
+            <PdfExportActions
+              layout="stacked"
+              primaryAction="download"
+              primaryVariant="green"
+              busyAction={actionBusy}
+              downloadLabel={`Download PDF (${formatBytes(result.blob.size)})`}
+              onPrint={async () => {
+                setActionBusy('print')
+                try {
                   const res = await printPdfBlob(result.blob, result.filename)
                   if (res === 'downloaded') {
                     toast.message('Saved PDF for printing')
                   }
-                }}
-                className="h-10 rounded-full text-xs font-semibold"
-              >
-                <Printer className="h-4 w-4" />
-                Print
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={async () => {
+                } catch {
+                  toast.error('Could not open print dialog.')
+                } finally {
+                  setActionBusy(null)
+                }
+              }}
+              onShare={async () => {
+                setActionBusy('share')
+                try {
                   const res = await shareFileBlob(result.blob, result.filename, result.filename)
                   if (res === 'downloaded') toast.success('Saved')
-                }}
-                className="h-10 rounded-full text-xs font-semibold"
-              >
-                <Share2 className="h-4 w-4" />
-                Share
-              </Button>
-            </div>
-
-            <Button
-              type="button"
-              onClick={() => triggerDownload(result.blob, result.filename)}
-              className="h-11 w-full rounded-full bg-[#029E76] text-sm font-bold text-white hover:bg-[#029E76]/90"
-            >
-              <Download className="h-4 w-4" />
-              Download PDF ({formatBytes(result.blob.size)})
-            </Button>
+                } catch {
+                  toast.error('Could not share PDF.')
+                } finally {
+                  setActionBusy(null)
+                }
+              }}
+              onDownload={() => triggerDownload(result.blob, result.filename)}
+            />
           </div>
         ) : (
           <div className="rounded-2xl border border-[#e0e4f8] bg-white p-6 text-center shadow-[0_4px_20px_rgba(9,29,189,0.04)]">

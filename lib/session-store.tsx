@@ -14,6 +14,15 @@ import { toast } from 'sonner'
 import type { DocData, DocId, DocStore, ExportSize } from '@/lib/types'
 import { STRINGS, type Translations } from '@/lib/i18n'
 import { idbGet, idbSet } from '@/lib/idb'
+import { createSafeId } from '@/lib/utils'
+
+const VALID_EXPORT_SIZES: ReadonlySet<ExportSize> = new Set<ExportSize>([
+  'original',
+  'under300',
+  'under200',
+  'under100',
+  'under50',
+])
 
 const SETTINGS_KEY = 'qds:exportSize'
 const ENHANCE_KEY = 'qds:autoEnhance'
@@ -93,10 +102,7 @@ function normalizeDocs(docs?: Partial<DocStore>): DocStore {
 }
 
 function makeSessionId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  return createSafeId('sess')
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null)
@@ -133,7 +139,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     ;(async () => {
       try {
         const savedSize = localStorage.getItem(SETTINGS_KEY) as ExportSize | null
-        if (savedSize && !cancelled) setExportSizeState(savedSize)
+        if (savedSize && VALID_EXPORT_SIZES.has(savedSize) && !cancelled) {
+          setExportSizeState(savedSize)
+        }
 
         const savedEnhance = localStorage.getItem(ENHANCE_KEY)
         if (savedEnhance !== null && !cancelled) {
@@ -176,14 +184,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Debounce persistence to IndexedDB and warn if storage is full.
+  // Debounce persistence to IndexedDB, flush immediately on pagehide/tab hide,
+  // and warn if device storage is full.
+  const latestPayloadRef = useRef<PersistedV2>({ activeSessionId: null, sessions: [] })
+  const dirtyRef = useRef(false)
+
   useEffect(() => {
     if (!hydrated) return
-    const timer = setTimeout(() => {
-      void idbSet<PersistedV2>(SESSIONS_KEY, {
-        activeSessionId,
-        sessions,
-      }).then((res) => {
+    const payload: PersistedV2 = { activeSessionId, sessions }
+    latestPayloadRef.current = payload
+    dirtyRef.current = true
+
+    const persistNow = () => {
+      if (!dirtyRef.current) return
+      dirtyRef.current = false
+      void idbSet<PersistedV2>(SESSIONS_KEY, latestPayloadRef.current).then((res) => {
         if (res.quotaExceeded && !quotaWarnedRef.current) {
           quotaWarnedRef.current = true
           toast.error(
@@ -194,8 +209,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           quotaWarnedRef.current = false
         }
       })
-    }, 250)
-    return () => clearTimeout(timer)
+    }
+
+    const timer = setTimeout(persistNow, 250)
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') persistNow()
+    }
+    window.addEventListener('pagehide', persistNow)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', persistNow)
+      document.removeEventListener('visibilitychange', onHide)
+    }
   }, [hydrated, activeSessionId, sessions])
 
   const activeSession = useMemo(

@@ -77,7 +77,7 @@ export async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
-export interface IdbWriteResult {
+interface IdbWriteResult {
   ok: boolean
   quotaExceeded?: boolean
 }
@@ -96,19 +96,5 @@ export async function idbSet<T>(key: string, value: T): Promise<IdbWriteResult> 
   } catch (err) {
     const name = (err as DOMException | undefined)?.name
     return { ok: false, quotaExceeded: name === 'QuotaExceededError' }
-  }
-}
-
-export async function idbDelete(key: string): Promise<void> {
-  try {
-    const db = await openDb()
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite')
-      tx.objectStore(STORE).delete(key)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-  } catch {
-    // ignore
   }
 }

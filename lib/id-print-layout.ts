@@ -56,6 +56,8 @@ export interface SheetItem {
   /** Top-left position on sheet in mm */
   xMm: number
   yMm: number
+  /** Cropped using Rotate Box 90° so base dimensions are swapped (heightMm × widthMm) */
+  swappedMm?: boolean
   /** Rotated 90° clockwise on the sheet */
   rotated: boolean
 }
@@ -104,8 +106,9 @@ export interface PaperRecommendation {
   label: string
 }
 
+export const TOP_MARGIN_MM = 6
 export const SAFE_MARGIN_MM = 4
-export const ITEM_GAP_MM = 3
+const ITEM_GAP_MM = 3
 export const DEFAULT_PAIR_GAP_MM = 3
 
 /** 4 real-world Indian Cyber Cafe / CSC print paper sizes (NO Legal) */
@@ -164,7 +167,7 @@ export const DOC_PRESETS: DocPresetSpec[] = [
     shortLabel: 'Big Aadhaar',
     singleWidthMm: 186,
     singleHeightMm: 85,
-    splitWidthMm: 92,
+    splitWidthMm: 186,
     splitHeightMm: 85,
     pouchNote: '186 × 85 mm',
     defaultDualSide: true,
@@ -227,31 +230,20 @@ export function getPaperDimensionsMm(
 }
 
 /**
- * Aspect ratio (width / height) used to lock the crop rectangle in Step 1.
- * When `boxRotated` is true (90° crop box rotation), width and height are swapped.
- */
-export function getCropAspectRatio(
-  presetId: DocPresetId,
-  dualSide: boolean,
-  boxRotated = false,
-): number {
-  const preset = getDocPreset(presetId)
-  const w = dualSide && preset.supportsDualSide ? preset.splitWidthMm : preset.singleWidthMm
-  const h = dualSide && preset.supportsDualSide ? preset.splitHeightMm : preset.singleHeightMm
-  return boxRotated ? h / w : w / h
-}
-
-/**
  * Exact target output pixels at 300 DPI for a cropped card/side.
+ * When `boxRotated` is true, width and height are swapped cleanly.
  */
 export function getTargetPixels300Dpi(
   presetId: DocPresetId,
   dualSide: boolean,
   dpi = 300,
+  boxRotated = false,
 ): { widthPx: number; heightPx: number; widthMm: number; heightMm: number } {
   const preset = getDocPreset(presetId)
-  const widthMm = dualSide && preset.supportsDualSide ? preset.splitWidthMm : preset.singleWidthMm
-  const heightMm = dualSide && preset.supportsDualSide ? preset.splitHeightMm : preset.singleHeightMm
+  const rawW = dualSide && preset.supportsDualSide ? preset.splitWidthMm : preset.singleWidthMm
+  const rawH = dualSide && preset.supportsDualSide ? preset.splitHeightMm : preset.singleHeightMm
+  const widthMm = boxRotated ? rawH : rawW
+  const heightMm = boxRotated ? rawW : rawH
   return {
     widthPx: Math.round((widthMm / 25.4) * dpi),
     heightPx: Math.round((heightMm / 25.4) * dpi),
@@ -261,10 +253,11 @@ export function getTargetPixels300Dpi(
 }
 
 /**
- * Compute initial centered crop rectangle in natural image pixels scaled proportionally
- * to real physical mm (relative to an A4 sheet), so switching Big Aadhaar between
- * Single Side (186×85 mm) and Front + Back (92×85 mm) visibly halves the box width
- * while preserving the exact same height.
+ * Compute a generous, centered default crop rectangle in natural image pixels
+ * matching the selected preset's aspect ratio. Fits comfortably inside the
+ * uploaded image/PDF (~68–86% span) so corners and edge lines are immediately
+ * large and easy to adjust on both mobile and desktop, while still showing
+ * Big Aadhaar Front + Back (92×85 mm) visibly narrower than Single Side (186×85 mm).
  */
 export function computeInitialCropRectPx(
   imgW: number,
@@ -280,29 +273,28 @@ export function computeInitialCropRectPx(
   const heightMm = boxRotated ? baseW : baseH
   const ratio = widthMm / heightMm
 
-  const isPortraitImg = imgH >= imgW
-  const refW = isPortraitImg ? 210 : 297
-  const refH = isPortraitImg ? 297 : 210
-  const pxPerMm = Math.min(imgW / refW, imgH / refH) * 0.86
+  let maxWFrac = 0.8
+  let maxHFrac = 0.78
 
-  let w = widthMm * pxPerMm
-  let h = heightMm * pxPerMm
-
-  // Ensure very small presets (e.g. 35×45 mm Passport Photo) remain comfortable to grab
-  const minLong = Math.min(imgW, imgH) * 0.28
-  if (Math.max(w, h) < minLong) {
-    const boost = minLong / Math.max(w, h, 1)
-    w *= boost
-    h *= boost
+  if (presetId === 'full-a4') {
+    maxWFrac = 0.86
+    maxHFrac = 0.86
+  } else if (presetId === 'admit-half-a4') {
+    maxWFrac = 0.84
+    maxHFrac = 0.8
+  } else if (presetId === 'big-aadhaar') {
+    maxWFrac = 0.86
+    maxHFrac = 0.78
+  } else if (presetId === 'passport-photo') {
+    maxWFrac = 0.7
+    maxHFrac = 0.76
   }
 
-  // Clamp cleanly inside 88% of image bounds while strictly preserving exact ratio
-  const maxW = imgW * 0.88
-  const maxH = imgH * 0.88
-  if (w > maxW) {
-    w = maxW
-    h = w / ratio
-  }
+  const maxW = imgW * maxWFrac
+  const maxH = imgH * maxHFrac
+
+  let w = maxW
+  let h = w / ratio
   if (h > maxH) {
     h = maxH
     w = h * ratio
@@ -320,8 +312,10 @@ export function computeInitialCropRectPx(
 export function getItemBoxMm(item: SheetItem): ItemBoxMm {
   const preset = getDocPreset(item.presetId)
   const hasBack = Boolean(item.backSrc)
-  const cardW = hasBack ? preset.splitWidthMm : preset.singleWidthMm
-  const cardH = hasBack ? preset.splitHeightMm : preset.singleHeightMm
+  const rawW = hasBack ? preset.splitWidthMm : preset.singleWidthMm
+  const rawH = hasBack ? preset.splitHeightMm : preset.singleHeightMm
+  const cardW = item.swappedMm ? rawH : rawW
+  const cardH = item.swappedMm ? rawW : rawH
   const gap = item.pairGapMm ?? DEFAULT_PAIR_GAP_MM
 
   if (!hasBack) {
@@ -437,7 +431,7 @@ function boxesOverlap(
 
 /**
  * Find the best non-overlapping top-to-bottom slot on the selected paper for a new locked-size item.
- * If the item is larger than the paper, places it at (SAFE_MARGIN_MM, SAFE_MARGIN_MM) without shrinking
+ * If the item is larger than the paper, places it at (SAFE_MARGIN_MM, TOP_MARGIN_MM) without shrinking
  * so the overflow warning shows clearly.
  */
 export function findNextSlotMm(
@@ -453,8 +447,8 @@ export function findNextSlotMm(
   if (candidateWidthMm > paperWidthMm || candidateHeightMm > paperHeightMm) {
     const startX = Math.max(0, Math.min(SAFE_MARGIN_MM, (paperWidthMm - candidateWidthMm) / 2))
     const startY = existingBoxes.length === 0
-      ? Math.max(0, SAFE_MARGIN_MM)
-      : Math.max(SAFE_MARGIN_MM, Math.max(...existingBoxes.map((b) => b.yMm + b.heightMm)) + ITEM_GAP_MM)
+      ? Math.max(0, TOP_MARGIN_MM)
+      : Math.max(TOP_MARGIN_MM, Math.max(...existingBoxes.map((b) => b.yMm + b.heightMm)) + ITEM_GAP_MM)
     return {
       xMm: Math.round(Math.max(0, startX) * 10) / 10,
       yMm: Math.round(Math.max(0, startY) * 10) / 10,
@@ -470,7 +464,7 @@ export function findNextSlotMm(
 
   const candidateYs = Array.from(
     new Set([
-      SAFE_MARGIN_MM,
+      TOP_MARGIN_MM,
       ...existingBoxes.map((b) => b.yMm),
       ...existingBoxes.map((b) => Math.round((b.yMm + b.heightMm + ITEM_GAP_MM) * 10) / 10),
     ]),
@@ -516,7 +510,7 @@ export function findNextSlotMm(
   const lowestBottom =
     existingBoxes.length > 0
       ? Math.max(...existingBoxes.map((b) => b.yMm + b.heightMm)) + ITEM_GAP_MM
-      : SAFE_MARGIN_MM
+      : TOP_MARGIN_MM
   return {
     xMm: canShareRow ? SAFE_MARGIN_MM : centeredX,
     yMm: Math.round(lowestBottom * 10) / 10,
@@ -547,8 +541,9 @@ export function repackItemsOnPaper(
 }
 
 /**
- * Compute the largest clean remaining empty region below placed items on the paper,
- * plus human-readable suggestions of what locked presets (including 35×45 mm Passport Photos) fit there.
+ * Compute the largest clean remaining empty region (below, to the right, or to
+ * the left of placed items) on the paper, plus human-readable suggestions of
+ * what locked presets (including 35×45 mm Passport Photos) fit there.
  */
 export function computeFreeSpaceMm(
   items: SheetItem[],
@@ -556,13 +551,63 @@ export function computeFreeSpaceMm(
   paperHeightMm: number,
 ): FreeSpaceInfo | null {
   const usableW = Math.max(0, paperWidthMm - SAFE_MARGIN_MM * 2)
+  const usableH = Math.max(0, paperHeightMm - TOP_MARGIN_MM - SAFE_MARGIN_MM)
   const boxes = items.map(getItemBoxMm)
-  const usedBottom =
-    boxes.length > 0 ? Math.max(...boxes.map((b) => b.yMm + b.heightMm)) + ITEM_GAP_MM : SAFE_MARGIN_MM
-  const freeH = Math.round((paperHeightMm - SAFE_MARGIN_MM - usedBottom) * 10) / 10
-  const freeW = Math.round(usableW * 10) / 10
 
-  if (freeH < 24 || freeW < 35) return null
+  const regions: Array<{ xMm: number; yMm: number; widthMm: number; heightMm: number }> = []
+
+  if (boxes.length === 0) {
+    regions.push({
+      xMm: SAFE_MARGIN_MM,
+      yMm: TOP_MARGIN_MM,
+      widthMm: usableW,
+      heightMm: usableH,
+    })
+  } else {
+    // 1. Open region below the lowest placed card
+    const usedBottom = Math.max(...boxes.map((b) => b.yMm + b.heightMm)) + ITEM_GAP_MM
+    regions.push({
+      xMm: SAFE_MARGIN_MM,
+      yMm: usedBottom,
+      widthMm: usableW,
+      heightMm: paperHeightMm - SAFE_MARGIN_MM - usedBottom,
+    })
+
+    // 2. Open region to the right of the rightmost placed card
+    const usedRight = Math.max(...boxes.map((b) => b.xMm + b.widthMm)) + ITEM_GAP_MM
+    regions.push({
+      xMm: usedRight,
+      yMm: TOP_MARGIN_MM,
+      widthMm: paperWidthMm - SAFE_MARGIN_MM - usedRight,
+      heightMm: usableH,
+    })
+
+    // 3. Open region to the left of the leftmost placed card (when cards are dragged right)
+    const minLeft = Math.min(...boxes.map((b) => b.xMm))
+    const leftFreeW = minLeft - ITEM_GAP_MM - SAFE_MARGIN_MM
+    regions.push({
+      xMm: SAFE_MARGIN_MM,
+      yMm: TOP_MARGIN_MM,
+      widthMm: leftFreeW,
+      heightMm: usableH,
+    })
+  }
+
+  const validRegions = regions
+    .map((r) => ({
+      xMm: Math.round(r.xMm * 10) / 10,
+      yMm: Math.round(r.yMm * 10) / 10,
+      widthMm: Math.round(r.widthMm * 10) / 10,
+      heightMm: Math.round(r.heightMm * 10) / 10,
+    }))
+    .filter((r) => r.widthMm >= 35 && r.heightMm >= 24)
+
+  if (validRegions.length === 0) return null
+
+  validRegions.sort((a, b) => b.widthMm * b.heightMm - a.widthMm * a.heightMm)
+  const best = validRegions[0]
+  const freeW = best.widthMm
+  const freeH = best.heightMm
 
   const idPairW = 85.6 * 2 + DEFAULT_PAIR_GAP_MM // 174.2 mm
   const idPairH = 54
@@ -601,8 +646,8 @@ export function computeFreeSpaceMm(
   }
 
   return {
-    xMm: SAFE_MARGIN_MM,
-    yMm: Math.round(usedBottom * 10) / 10,
+    xMm: best.xMm,
+    yMm: best.yMm,
     widthMm: freeW,
     heightMm: freeH,
     fitsStandardIdPair,

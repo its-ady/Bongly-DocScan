@@ -33,6 +33,7 @@ import { compressPdf } from '@/lib/pdf-compress'
 import { printPdfBlob, safeFileName, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
 import { useSession } from '@/lib/session-store'
 import { maxKBForExportSize, safeByteCeiling } from '@/lib/types'
+import { clampNumber as clamp } from '@/lib/file-utils'
 import {
   canvasToBlob,
   drawToCanvas,
@@ -42,7 +43,7 @@ import {
   nextTick,
   releaseCanvas,
 } from '@/lib/tool-image-engine'
-import { cn } from '@/lib/utils'
+import { cn, createSafeId } from '@/lib/utils'
 
 const A4_W = 595 // PDF points
 const A4_H = 842
@@ -98,17 +99,6 @@ interface PlacedImage {
   y: number
   w: number
   h: number
-}
-
-let uidCounter = 0
-function uid() {
-  return `pimg-${++uidCounter}-${Date.now()}`
-}
-
-function clamp(value: number, min: number, max: number) {
-  if (!Number.isFinite(value)) return min
-  if (max < min) return min
-  return Math.max(min, Math.min(max, value))
 }
 
 function fitInside(wIn: number, hIn: number, boxW: number, boxH: number) {
@@ -185,11 +175,15 @@ export function ImageToPdfTool({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const imagesRef = useRef<PlacedImage[]>([])
+  const cropTargetRef = useRef<typeof cropTarget>(null)
   const displayScaleRef = useRef(displayScale)
 
   useEffect(() => {
     imagesRef.current = images
   }, [images])
+  useEffect(() => {
+    cropTargetRef.current = cropTarget
+  }, [cropTarget])
   useEffect(() => {
     displayScaleRef.current = displayScale
   }, [displayScale])
@@ -197,6 +191,9 @@ export function ImageToPdfTool({
   useEffect(() => {
     return () => {
       imagesRef.current.forEach((img) => URL.revokeObjectURL(img.url))
+      if (cropTargetRef.current?.tempUrl) {
+        URL.revokeObjectURL(cropTargetRef.current.src)
+      }
     }
   }, [])
 
@@ -250,7 +247,7 @@ export function ImageToPdfTool({
           const offset = (onThisPage % 6) * 26
           onThisPage++
           added.push({
-            id: uid(),
+            id: createSafeId('pimg'),
             file,
             url: URL.createObjectURL(file),
             naturalW,

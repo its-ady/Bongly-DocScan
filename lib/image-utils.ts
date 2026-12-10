@@ -1,7 +1,9 @@
 // Client-side image utilities: cropping and compression to a target file size.
+import { dataUrlToUint8Array } from '@/lib/file-utils'
+import { drawToCanvas, releaseCanvas } from '@/lib/tool-image-engine'
 import { safeByteCeiling } from '@/lib/types'
 
-export interface CropRect {
+interface CropRect {
   x: number
   y: number
   width: number
@@ -38,6 +40,11 @@ export async function cropImage(src: string, rect: CropRect, options?: { width?:
   canvas.height = h
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingQuality = 'high'
+  const mime = options?.mimeType ?? 'image/jpeg'
+  if (mime === 'image/jpeg') {
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, w, h)
+  }
   ctx.drawImage(
     img,
     Math.round(rect.x),
@@ -49,7 +56,9 @@ export async function cropImage(src: string, rect: CropRect, options?: { width?:
     w,
     h,
   )
-  return canvas.toDataURL(options?.mimeType ?? 'image/jpeg', options?.quality ?? 1.0)
+  const out = canvas.toDataURL(mime, mime === 'image/png' ? undefined : (options?.quality ?? 1.0))
+  releaseCanvas(canvas)
+  return out
 }
 
 /**
@@ -58,7 +67,7 @@ export async function cropImage(src: string, rect: CropRect, options?: { width?:
  * differs from the (usually darker) background border. Falls back to an inset
  * rectangle when no clear edges are found.
  */
-export async function detectDocumentRect(src: string): Promise<CropRect> {
+async function detectDocumentRect(src: string): Promise<CropRect> {
   const img = await loadImage(src)
   const W = img.naturalWidth
   const H = img.naturalHeight
@@ -78,6 +87,8 @@ export async function detectDocumentRect(src: string): Promise<CropRect> {
     data = ctx.getImageData(0, 0, sw, sh).data
   } catch {
     return insetRect(W, H)
+  } finally {
+    releaseCanvas(canvas)
   }
 
   const lum = (x: number, y: number) => {
@@ -152,9 +163,12 @@ function insetRect(W: number, H: number): CropRect {
 
 /**
  * Rotate an image 90 degrees clockwise. Width/height are swapped, so the
- * caller should re-detect the crop area afterwards.
+ * caller should rotate or re-detect the crop quad afterwards.
  */
-export async function rotateImage90(src: string): Promise<string> {
+export async function rotateImage90(
+  src: string,
+  mimeType: 'image/jpeg' | 'image/png' = 'image/jpeg',
+): Promise<string> {
   const img = await loadImage(src)
   const w = img.naturalWidth
   const h = img.naturalHeight
@@ -165,7 +179,9 @@ export async function rotateImage90(src: string): Promise<string> {
   ctx.translate(h, 0)
   ctx.rotate(Math.PI / 2)
   ctx.drawImage(img, 0, 0)
-  return canvas.toDataURL('image/jpeg', 1.0)
+  const out = canvas.toDataURL(mimeType, mimeType === 'image/png' ? undefined : 1.0)
+  releaseCanvas(canvas)
+  return out
 }
 
 /**
@@ -215,9 +231,15 @@ export async function enhanceImage(src: string): Promise<string> {
   }
 
   // Blend 65% toward full stretch so shadows/highlights stay natural and never clip hard.
+  // If a channel is nearly uniform (e.g. a mostly-white digital PDF where low ≈ high ≈ 255),
+  // keep an identity LUT so pure white paper never darkens or shifts hue.
   const makeLut = (low: number, high: number): Uint8Array => {
     const lut = new Uint8Array(256)
-    const span = Math.max(24, high - low)
+    const span = high - low
+    if (span < 24) {
+      for (let v = 0; v < 256; v++) lut[v] = v
+      return lut
+    }
     const strength = 0.65
     for (let v = 0; v < 256; v++) {
       const stretched = ((v - low) * 255) / span
@@ -295,7 +317,9 @@ export async function enhanceImage(src: string): Promise<string> {
   }
 
   ctx.putImageData(imageData, 0, 0)
-  return canvas.toDataURL('image/jpeg', 0.96)
+  const out = canvas.toDataURL('image/jpeg', 0.96)
+  releaseCanvas(canvas)
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +345,34 @@ export function rectToQuad(r: CropRect): Quad {
     tr: { x: r.x + r.width, y: r.y },
     br: { x: r.x + r.width, y: r.y + r.height },
     bl: { x: r.x, y: r.y + r.height },
+  }
+}
+
+export function fullImageQuad(width: number, height: number): Quad {
+  return {
+    tl: { x: 0, y: 0 },
+    tr: { x: width, y: 0 },
+    br: { x: width, y: height },
+    bl: { x: 0, y: height },
+  }
+}
+
+/**
+ * Rotate a 4-corner quad 90° clockwise to stay aligned after rotating an image
+ * of size `oldWidth × oldHeight` by 90° clockwise (new size: `oldHeight × oldWidth`).
+ */
+export function rotateQuad90Cw(quad: Quad, oldWidth: number, oldHeight: number): Quad {
+  const newW = oldHeight
+  const newH = oldWidth
+  const rotPt = (p: Point): Point => ({
+    x: Math.min(Math.max(0, oldHeight - p.y), newW),
+    y: Math.min(Math.max(0, p.x), newH),
+  })
+  return {
+    tl: rotPt(quad.bl),
+    tr: rotPt(quad.tl),
+    br: rotPt(quad.tr),
+    bl: rotPt(quad.br),
   }
 }
 
@@ -374,19 +426,95 @@ function solvePerspective(from: Point[], to: Point[]): number[] {
   return h
 }
 
+export interface WarpPerspectiveOptions {
+  /** Lock straightened output to an exact pixel width (e.g. 300 DPI print slot). */
+  outputWidth?: number
+  /** Lock straightened output to an exact pixel height (e.g. 300 DPI print slot). */
+  outputHeight?: number
+  mimeType?: 'image/jpeg' | 'image/png'
+  quality?: number
+}
+
 /**
  * Warp the quadrilateral region of `src` into a straight, upright rectangle
- * (perspective correction). The output keeps the quad's own proportions, so a
- * slightly tilted card comes out square without stretching or cropping content.
+ * (perspective correction). When `options.outputWidth` and `options.outputHeight`
+ * are provided, the straightened document is locked cleanly to those exact pixel
+ * dimensions; otherwise it keeps the quad's natural proportions.
  */
 export async function warpPerspective(
   src: string,
   quad: Quad,
   maxLongEdge = 1800,
+  options?: WarpPerspectiveOptions,
 ): Promise<string> {
   const img = await loadImage(src)
   const sw = img.naturalWidth
   const sh = img.naturalHeight
+
+  const mimeType = options?.mimeType ?? 'image/jpeg'
+  const quality = options?.quality ?? 0.95
+
+  let outW: number
+  let outH: number
+  if (options?.outputWidth && options?.outputHeight) {
+    outW = Math.max(1, Math.round(options.outputWidth))
+    outH = Math.max(1, Math.round(options.outputHeight))
+  } else {
+    // Output dimensions from the quad's edge lengths.
+    const wTop = dist(quad.tl, quad.tr)
+    const wBottom = dist(quad.bl, quad.br)
+    const hLeft = dist(quad.tl, quad.bl)
+    const hRight = dist(quad.tr, quad.br)
+    outW = Math.round(Math.max(wTop, wBottom))
+    outH = Math.round(Math.max(hLeft, hRight))
+    const long = Math.max(outW, outH)
+    if (long > maxLongEdge) {
+      const s = maxLongEdge / long
+      outW = Math.round(outW * s)
+      outH = Math.round(outH * s)
+    }
+    outW = Math.max(1, outW)
+    outH = Math.max(1, outH)
+  }
+
+  // Fast GPU-accelerated path when the selected quad is already an upright axis-aligned rectangle.
+  const isAxisAlignedRect =
+    Math.abs(quad.tl.x - quad.bl.x) < 0.5 &&
+    Math.abs(quad.tr.x - quad.br.x) < 0.5 &&
+    Math.abs(quad.tl.y - quad.tr.y) < 0.5 &&
+    Math.abs(quad.bl.y - quad.br.y) < 0.5 &&
+    quad.tr.x > quad.tl.x + 1 &&
+    quad.bl.y > quad.tl.y + 1
+
+  if (isAxisAlignedRect) {
+    const fastCanvas = document.createElement('canvas')
+    fastCanvas.width = outW
+    fastCanvas.height = outH
+    const fctx = fastCanvas.getContext('2d')!
+    fctx.imageSmoothingEnabled = true
+    fctx.imageSmoothingQuality = 'high'
+    if (mimeType === 'image/jpeg') {
+      fctx.fillStyle = '#FFFFFF'
+      fctx.fillRect(0, 0, outW, outH)
+    }
+    fctx.drawImage(
+      img,
+      Math.max(0, quad.tl.x),
+      Math.max(0, quad.tl.y),
+      Math.max(1, quad.tr.x - quad.tl.x),
+      Math.max(1, quad.bl.y - quad.tl.y),
+      0,
+      0,
+      outW,
+      outH,
+    )
+    const fastOut = fastCanvas.toDataURL(
+      mimeType,
+      mimeType === 'image/png' ? undefined : quality,
+    )
+    releaseCanvas(fastCanvas)
+    return fastOut
+  }
 
   const sc = document.createElement('canvas')
   sc.width = sw
@@ -394,22 +522,6 @@ export async function warpPerspective(
   const sctx = sc.getContext('2d', { willReadFrequently: true })!
   sctx.drawImage(img, 0, 0)
   const sdata = sctx.getImageData(0, 0, sw, sh).data
-
-  // Output dimensions from the quad's edge lengths.
-  const wTop = dist(quad.tl, quad.tr)
-  const wBottom = dist(quad.bl, quad.br)
-  const hLeft = dist(quad.tl, quad.bl)
-  const hRight = dist(quad.tr, quad.br)
-  let outW = Math.round(Math.max(wTop, wBottom))
-  let outH = Math.round(Math.max(hLeft, hRight))
-  const long = Math.max(outW, outH)
-  if (long > maxLongEdge) {
-    const s = maxLongEdge / long
-    outW = Math.round(outW * s)
-    outH = Math.round(outH * s)
-  }
-  outW = Math.max(1, outW)
-  outH = Math.max(1, outH)
 
   // Map every output (dst) pixel back to a source coordinate.
   const dstCorners: Point[] = [
@@ -465,7 +577,10 @@ export async function warpPerspective(
   }
 
   octx.putImageData(odata, 0, 0)
-  return out.toDataURL('image/jpeg', 0.95)
+  const result = out.toDataURL(mimeType, mimeType === 'image/png' ? undefined : quality)
+  releaseCanvas(sc)
+  releaseCanvas(out)
+  return result
 }
 
 function dataUrlBytes(dataUrl: string): number {
@@ -475,10 +590,12 @@ function dataUrlBytes(dataUrl: string): number {
 }
 
 export function dataUrlToBlob(dataUrl: string): Blob {
-  const [header, encoded] = dataUrl.split(',')
+  const header = dataUrl.split(',')[0] ?? ''
   const mimeType = header.match(/data:([^;]+)/)?.[1] ?? 'application/octet-stream'
-  const bytes = Uint8Array.from(atob(encoded ?? ''), (character) => character.charCodeAt(0))
-  return new Blob([bytes], { type: mimeType })
+  const bytes = dataUrlToUint8Array(dataUrl)
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return new Blob([copy], { type: mimeType })
 }
 
 /**
@@ -487,21 +604,27 @@ export function dataUrlToBlob(dataUrl: string): Blob {
  * encoding, not estimated from the source image or canvas dimensions.
  */
 export async function limitImageSize(src: string, maxSide = 3000): Promise<string> {
-  const { width, height } = await getImageDimensions(src)
+  const img = await loadImage(src)
+  const width = img.naturalWidth
+  const height = img.naturalHeight
   const longest = Math.max(width, height)
   if (longest <= maxSide) return src
   const scale = maxSide / longest
-  const img = new Image()
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve()
-    img.onerror = () => reject(new Error('Image load failed'))
-    img.src = src
-  })
+  const isPng = src.startsWith('data:image/png')
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(width * scale)
-  canvas.height = Math.round(height * scale)
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/jpeg', 0.95)
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const ctx = canvas.getContext('2d')!
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  if (!isPng) {
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  const out = isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.95)
+  releaseCanvas(canvas)
+  return out
 }
 
 export async function compressImage(
@@ -517,117 +640,104 @@ export async function compressImage(
 
   const img = await loadImage(src)
 
-  // Progressive 2-step downscaling keeps fine text & facial details much sharper
-  // than single-pass canvas shrinking when targeting small KB limits.
-  const drawScaled = (targetW: number, targetH: number): HTMLCanvasElement => {
-    let currCanvas: HTMLCanvasElement | HTMLImageElement = img
-    let currW = img.naturalWidth
-    let currH = img.naturalHeight
-
-    while (currW * 0.55 > targetW && currH * 0.55 > targetH) {
-      const nextW = Math.max(targetW, Math.round(currW * 0.55))
-      const nextH = Math.max(targetH, Math.round(currH * 0.55))
-      const step = document.createElement('canvas')
-      step.width = nextW
-      step.height = nextH
-      const sctx = step.getContext('2d')!
-      sctx.imageSmoothingEnabled = true
-      sctx.imageSmoothingQuality = 'high'
-      sctx.drawImage(currCanvas, 0, 0, nextW, nextH)
-      currCanvas = step
-      currW = nextW
-      currH = nextH
-    }
-
-    const out = document.createElement('canvas')
-    out.width = targetW
-    out.height = targetH
-    const ctx = out.getContext('2d')!
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    if (mimeType === 'image/jpeg') {
-      ctx.fillStyle = '#fff'
-      ctx.fillRect(0, 0, targetW, targetH)
-    }
-    ctx.drawImage(currCanvas, 0, 0, targetW, targetH)
-    return out
-  }
+  // Progressive multi-step downscaling via shared tool-image-engine canvas helper.
+  const drawScaled = (targetW: number, targetH: number): HTMLCanvasElement =>
+    drawToCanvas(
+      img,
+      targetW,
+      targetH,
+      mimeType === 'image/jpeg' ? '#ffffff' : null,
+      img.naturalWidth,
+      img.naturalHeight,
+    )
 
   const encodeCanvas = (canvas: HTMLCanvasElement, quality: number): string =>
     canvas.toDataURL(mimeType, mimeType === 'image/png' ? undefined : quality)
 
   const initialCanvas = drawScaled(img.naturalWidth, img.naturalHeight)
-  const original = encodeCanvas(initialCanvas, 0.94)
-  if (maxKB === null) return original
+  try {
+    const original = encodeCanvas(initialCanvas, 0.94)
+    if (maxKB === null) return original
 
-  const maxBytes = safeByteCeiling(maxKB * 1024)
-  const originalBytes = dataUrlBytes(original)
-  if (originalBytes <= maxBytes) return original
+    const maxBytes = safeByteCeiling(maxKB * 1024)
+    const originalBytes = dataUrlBytes(original)
+    if (originalBytes <= maxBytes) return original
 
-  if (mimeType === 'image/png') {
-    throw new Error(`Unable to compress PNG below ${maxKB - 2} KB.`)
-  }
+    if (mimeType === 'image/png') {
+      throw new Error(`Unable to compress PNG below ${maxKB - 2} KB.`)
+    }
 
-  let smallestBytes = originalBytes
+    let smallestBytes = originalBytes
 
-  // Binary search finds the MAXIMUM JPEG quality that fits right under maxBytes,
-  // preserving dramatically more clarity than coarse linear quality steps.
-  const searchQuality = (
-    canvas: HTMLCanvasElement,
-    minQ: number,
-    maxQ: number,
-  ): string | null => {
-    const lowCandidate = encodeCanvas(canvas, minQ)
-    const lowBytes = dataUrlBytes(lowCandidate)
-    if (lowBytes < smallestBytes) smallestBytes = lowBytes
-    if (lowBytes > maxBytes) return null
+    // Binary search finds the MAXIMUM JPEG quality that fits right under maxBytes,
+    // preserving dramatically more clarity than coarse linear quality steps.
+    const searchQuality = (
+      canvas: HTMLCanvasElement,
+      minQ: number,
+      maxQ: number,
+    ): string | null => {
+      const lowCandidate = encodeCanvas(canvas, minQ)
+      const lowBytes = dataUrlBytes(lowCandidate)
+      if (lowBytes < smallestBytes) smallestBytes = lowBytes
+      if (lowBytes > maxBytes) return null
 
-    let lo = minQ
-    let hi = maxQ
-    let best = lowCandidate
-    for (let i = 0; i < 6; i++) {
-      const mid = (lo + hi) / 2
-      const candidate = encodeCanvas(canvas, mid)
-      const bytes = dataUrlBytes(candidate)
-      if (bytes < smallestBytes) smallestBytes = bytes
-      if (bytes <= maxBytes) {
-        best = candidate
-        lo = mid
-      } else {
-        hi = mid
+      let lo = minQ
+      let hi = maxQ
+      let best = lowCandidate
+      for (let i = 0; i < 6; i++) {
+        const mid = (lo + hi) / 2
+        const candidate = encodeCanvas(canvas, mid)
+        const bytes = dataUrlBytes(candidate)
+        if (bytes < smallestBytes) smallestBytes = bytes
+        if (bytes <= maxBytes) {
+          best = candidate
+          lo = mid
+        } else {
+          hi = mid
+        }
+      }
+      return best
+    }
+
+    // If fixed pixel dimensions are required (Image Tools presets), search full quality range.
+    if (preserveDimensions) {
+      const hit = searchQuality(initialCanvas, 0.35, 0.94)
+      if (hit) return hit
+    } else {
+      // For documents & PDFs, keep JPEG quality >= 0.62 before stepping resolution down.
+      // Slightly smaller sharp pixels at q=0.72 look far clearer than blocky q=0.40 full-res!
+      let scale = 1
+      while (scale >= 0.15) {
+        const w = Math.max(1, Math.round(img.naturalWidth * scale))
+        const h = Math.max(1, Math.round(img.naturalHeight * scale))
+        const canvas = scale === 1 ? initialCanvas : drawScaled(w, h)
+        try {
+          const hit = searchQuality(canvas, 0.62, 0.93)
+          if (hit) return hit
+        } finally {
+          if (canvas !== initialCanvas) releaseCanvas(canvas)
+        }
+        scale *= 0.85
+      }
+      // Last-resort pass for ultra-tight budgets (e.g. many photos in Under 50 KB)
+      while (scale >= 0.05) {
+        const w = Math.max(1, Math.round(img.naturalWidth * scale))
+        const h = Math.max(1, Math.round(img.naturalHeight * scale))
+        const canvas = drawScaled(w, h)
+        try {
+          const hit = searchQuality(canvas, 0.45, 0.72)
+          if (hit) return hit
+        } finally {
+          releaseCanvas(canvas)
+        }
+        scale *= 0.82
       }
     }
-    return best
-  }
 
-  // If fixed pixel dimensions are required (Image Tools presets), search full quality range.
-  if (preserveDimensions) {
-    const hit = searchQuality(initialCanvas, 0.35, 0.94)
-    if (hit) return hit
-  } else {
-    // For documents & PDFs, keep JPEG quality >= 0.62 before stepping resolution down.
-    // Slightly smaller sharp pixels at q=0.72 look far clearer than blocky q=0.40 full-res!
-    let scale = 1
-    while (scale >= 0.15) {
-      const w = Math.max(1, Math.round(img.naturalWidth * scale))
-      const h = Math.max(1, Math.round(img.naturalHeight * scale))
-      const canvas = scale === 1 ? initialCanvas : drawScaled(w, h)
-      const hit = searchQuality(canvas, 0.62, 0.93)
-      if (hit) return hit
-      scale *= 0.85
-    }
-    // Last-resort pass for ultra-tight budgets (e.g. many photos in Under 50 KB)
-    while (scale >= 0.05) {
-      const w = Math.max(1, Math.round(img.naturalWidth * scale))
-      const h = Math.max(1, Math.round(img.naturalHeight * scale))
-      const canvas = drawScaled(w, h)
-      const hit = searchQuality(canvas, 0.45, 0.72)
-      if (hit) return hit
-      scale *= 0.82
-    }
+    throw new Error(
+      `Unable to compress image below ${maxKB - 2} KB${preserveDimensions ? ' without changing its pixel dimensions' : ''} (smallest result was ${(smallestBytes / 1000).toFixed(1)} KB).`,
+    )
+  } finally {
+    releaseCanvas(initialCanvas)
   }
-
-  throw new Error(
-    `Unable to compress image below ${maxKB - 2} KB${preserveDimensions ? ' without changing its pixel dimensions' : ''} (smallest result was ${(smallestBytes / 1000).toFixed(1)} KB).`,
-  )
 }

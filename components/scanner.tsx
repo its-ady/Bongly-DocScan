@@ -13,18 +13,16 @@ import {
   Download,
   Image as ImageIcon,
   Zap,
-  RotateCw,
   Sparkles,
   Grid2x2,
   Printer,
   Share2,
-  Maximize2,
-  Scan,
   FileSignature,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { CropEditor } from '@/components/crop-editor'
+import { CropToolbar } from '@/components/crop-toolbar'
 import { ArrangeEditor, PAGE_H, PAGE_W, type PlacedImage } from '@/components/arrange-editor'
 import { PassportSheetEditor } from '@/components/passport-sheet-editor'
 import { useSession } from '@/lib/session-store'
@@ -33,13 +31,18 @@ import { formatBytes } from '@/lib/i18n'
 import {
   warpPerspective,
   detectDocumentQuad,
+  fullImageQuad,
   rotateImage90,
+  rotateQuad90Cw,
   enhanceImage,
   cropImage,
   getImageDimensions,
   limitImageSize,
   type Quad,
 } from '@/lib/image-utils'
+import { computeDefaultScannerQuad } from '@/lib/crop-quad-math'
+import { readFileAsDataUrl } from '@/lib/file-utils'
+import { createSafeId } from '@/lib/utils'
 import {
   buildOthersPdf,
   buildSingleDocFile,
@@ -353,16 +356,12 @@ export function Scanner({
       try {
         const dims = await getImageDimensions(initialRecrop.src)
         if (cancelled) return
-        const full: Quad = {
-          tl: { x: 0, y: 0 },
-          tr: { x: dims.width, y: 0 },
-          br: { x: dims.width, y: dims.height },
-          bl: { x: 0, y: dims.height },
-        }
-        const initial =
-          docId === 'image-tools' && presetRatio
-            ? fitQuadToAspect(full, presetRatio, dims.width, dims.height)
-            : full
+        const initial = computeDefaultScannerQuad(
+          docId,
+          dims.width,
+          dims.height,
+          docId === 'image-tools' ? presetRatio : undefined,
+        )
         setCapturedSrc(initialRecrop.src)
         setCapturedDims(dims)
         setCropQuad(initial)
@@ -402,11 +401,12 @@ export function Scanner({
         setEnhancedSrc(null)
         setEnhanced(false)
       }
-      const detected = await detectDocumentQuad(src)
-      const initial =
-        docId === 'image-tools' && cropPreset.ratio
-          ? fitQuadToAspect(detected, cropPreset.ratio, dims.width, dims.height)
-          : detected
+      const initial = computeDefaultScannerQuad(
+        docId,
+        dims.width,
+        dims.height,
+        docId === 'image-tools' ? cropPreset.ratio : undefined,
+      )
       setCropQuad(initial)
       liveQuadRef.current = initial
       setPhase('crop')
@@ -450,16 +450,7 @@ export function Scanner({
       if (!rotatedEnhanced) setEnhanced(false)
 
       if (oldQuad) {
-        const rotPt = (p: { x: number; y: number }) => ({
-          x: Math.min(Math.max(0, oldDims.height - p.y), newDims.width),
-          y: Math.min(Math.max(0, p.x), newDims.height),
-        })
-        const rotatedQuad: Quad = {
-          tl: rotPt(oldQuad.bl),
-          tr: rotPt(oldQuad.tl),
-          br: rotPt(oldQuad.tr),
-          bl: rotPt(oldQuad.br),
-        }
+        const rotatedQuad = rotateQuad90Cw(oldQuad, oldDims.width, oldDims.height)
         const nextQuad =
           docId === 'image-tools' && cropPreset.ratio
             ? fitQuadToAspect(rotatedQuad, cropPreset.ratio, newDims.width, newDims.height)
@@ -467,11 +458,12 @@ export function Scanner({
         setCropQuad(nextQuad)
         liveQuadRef.current = nextQuad
       } else {
-        const detected = await detectDocumentQuad(rotated)
-        const nextQuad =
-          docId === 'image-tools' && cropPreset.ratio
-            ? fitQuadToAspect(detected, cropPreset.ratio, newDims.width, newDims.height)
-            : detected
+        const nextQuad = computeDefaultScannerQuad(
+          docId,
+          newDims.width,
+          newDims.height,
+          docId === 'image-tools' ? cropPreset.ratio : undefined,
+        )
         setCropQuad(nextQuad)
         liveQuadRef.current = nextQuad
       }
@@ -504,12 +496,7 @@ export function Scanner({
   // Expand crop box to 100% of the full image (respecting locked aspect ratio if active).
   const expandFullCrop = () => {
     if (!capturedDims) return
-    const full: Quad = {
-      tl: { x: 0, y: 0 },
-      tr: { x: capturedDims.width, y: 0 },
-      br: { x: capturedDims.width, y: capturedDims.height },
-      bl: { x: 0, y: capturedDims.height },
-    }
+    const full = fullImageQuad(capturedDims.width, capturedDims.height)
     const next =
       docId === 'image-tools' && cropPreset.ratio
         ? fitQuadToAspect(full, cropPreset.ratio, capturedDims.width, capturedDims.height)
@@ -551,24 +538,16 @@ export function Scanner({
     }
     setProcessing(true)
     try {
-      const readAsDataUrl = (file: File) =>
-        new Promise<string>((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(reader.result as string)
-          reader.onerror = () => reject(reader.error)
-          reader.readAsDataURL(file)
-        })
-
       // Multi-photo batch import directly into Others Docs A4 ArrangeEditor
       if (docId === 'others' && files.length > 1) {
         const imported: PlacedImage[] = []
         for (const file of files.slice(0, 9)) {
-          const raw = await readAsDataUrl(file)
+          const raw = await readFileAsDataUrl(file)
           const limited = await limitImageSize(raw, 2400)
           const processed = autoEnhanceDefault ? await enhanceImage(limited) : limited
           const { width, height } = await getImageDimensions(processed)
           imported.push({
-            id: crypto.randomUUID(),
+            id: createSafeId('img'),
             src: processed,
             x: 28,
             y: 28,
@@ -606,7 +585,7 @@ export function Scanner({
         return
       }
 
-      const raw = await readAsDataUrl(files[0])
+      const raw = await readFileAsDataUrl(files[0])
       const src = await limitImageSize(raw, 3000)
       const dims = await getImageDimensions(src)
       setCapturedSrc(src)
@@ -619,11 +598,12 @@ export function Scanner({
         setEnhancedSrc(null)
         setEnhanced(false)
       }
-      const detected = await detectDocumentQuad(src)
-      const initial =
-        docId === 'image-tools' && cropPreset.ratio
-          ? fitQuadToAspect(detected, cropPreset.ratio, dims.width, dims.height)
-          : detected
+      const initial = computeDefaultScannerQuad(
+        docId,
+        dims.width,
+        dims.height,
+        docId === 'image-tools' ? cropPreset.ratio : undefined,
+      )
       setCropQuad(initial)
       liveQuadRef.current = initial
       setPhase('crop')
@@ -759,7 +739,7 @@ export function Scanner({
           const y = Math.min(32 + step, Math.max(0, PAGE_H - h))
           const next = [
             ...arrangedImages,
-            { id: crypto.randomUUID(), src: previewSrc, x, y, w, h },
+            { id: createSafeId('img'), src: previewSrc, x, y, w, h },
           ]
           setArrangedImages(next)
           setOtherImages(next)
@@ -1270,58 +1250,16 @@ export function Scanner({
 
         {phase === 'crop' && (
           <div className="mx-auto flex w-full max-w-md flex-col gap-2.5">
-            {/* Fixed single-row Quick-Action bar (zero image overlap on mobile) */}
-            <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={autoDetectCrop}
-                disabled={processing}
-                aria-label="Auto detect edges"
-                title="Auto Detect"
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
-              >
-                <Scan className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Auto</span>
-              </button>
-              <button
-                type="button"
-                onClick={expandFullCrop}
-                disabled={processing}
-                aria-label="Select full image"
-                title="Full Image"
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
-              >
-                <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Full</span>
-              </button>
-              <button
-                type="button"
-                onClick={rotate}
-                disabled={processing}
-                aria-label="Rotate 90 degrees"
-                title="Rotate 90°"
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#091DBD] active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs"
-              >
-                <RotateCw className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Rotate</span>
-              </button>
-              <button
-                type="button"
-                onClick={toggleEnhance}
-                disabled={processing}
-                aria-label="Auto color enhance"
-                title="Color Enhance"
-                aria-pressed={enhanced}
-                className={`inline-flex h-9 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors active:scale-[0.98] disabled:opacity-50 sm:gap-1.5 sm:text-xs ${
-                  enhanced
-                    ? 'border-[#029E76] bg-[#029E76] text-white'
-                    : 'border-white/15 bg-white/10 text-white hover:bg-[#091DBD]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Enhance</span>
-              </button>
-            </div>
+            {/* Fixed single-row Quick-Action bar (shared with Print Studio) */}
+            <CropToolbar
+              variant="dark"
+              onAutoDetect={autoDetectCrop}
+              onFullImage={expandFullCrop}
+              onRotate={rotate}
+              onToggleEnhance={toggleEnhance}
+              enhanced={enhanced}
+              disabled={processing}
+            />
             <div className="flex gap-3">
               <Button
                 variant="secondary"

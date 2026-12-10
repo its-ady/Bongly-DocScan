@@ -1,5 +1,7 @@
 import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib'
-import { closePdf, openPdf } from '@/lib/pdfjs'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { toPdfBlob } from '@/lib/file-utils'
+import { closePdf, openPdf, renderPdfPageToCanvas } from '@/lib/pdfjs'
 import { canvasToBlob, drawToCanvas, nextTick, releaseCanvas } from '@/lib/tool-image-engine'
 import { safeByteCeiling } from '@/lib/types'
 
@@ -14,6 +16,7 @@ export type PdfCompressStage = 'inspect' | 'lossless' | 'images' | 'rasterize'
 export interface PdfCompressOptions {
   targetBytes: number
   keepText: boolean
+  password?: string
   signal?: AbortSignal
   onProgress?: (percent: number, stage?: PdfCompressStage) => void
 }
@@ -32,14 +35,6 @@ function checkAbort(signal?: AbortSignal) {
   }
 }
 
-function toPdfBlob(bytes: Uint8Array | ArrayBuffer): Blob {
-  if (bytes instanceof Uint8Array) {
-    const copy = new Uint8Array(bytes.byteLength)
-    copy.set(bytes)
-    return new Blob([copy], { type: 'application/pdf' })
-  }
-  return new Blob([bytes.slice(0)], { type: 'application/pdf' })
-}
 
 /**
  * Re-encodes embedded JPEG image streams inside a PDF in-place so all selectable text,
@@ -52,7 +47,7 @@ async function recompressEmbeddedImages(
   signal?: AbortSignal,
 ): Promise<{ bytes: Uint8Array; touchedImages: number }> {
   checkAbort(signal)
-  const pdf = await PDFDocument.load(sourceBuffer, { ignoreEncryption: true })
+  const pdf = await PDFDocument.load(sourceBuffer)
   const objects = pdf.context.enumerateIndirectObjects()
   let touchedImages = 0
 
@@ -144,7 +139,7 @@ async function encodeRenderedPages(
  * maximum sharpness (never wasting quality budget).
  */
 async function rasterizeWithBinaryQuality(
-  sourceBuffer: ArrayBuffer,
+  pdfJsDoc: PDFDocumentProxy,
   renderScale: number,
   minQ: number,
   maxQ: number,
@@ -152,39 +147,13 @@ async function rasterizeWithBinaryQuality(
   signal?: AbortSignal,
 ): Promise<{ hit: Uint8Array | null; smallest: Uint8Array }> {
   checkAbort(signal)
-  const pdfJsDoc = await openPdf(sourceBuffer)
   const rendered: RenderedPage[] = []
   try {
     const total = pdfJsDoc.numPages
     for (let pageNum = 1; pageNum <= total; pageNum++) {
       checkAbort(signal)
       const pdfPage = await pdfJsDoc.getPage(pageNum)
-      const baseViewport = pdfPage.getViewport({ scale: 1 })
-      const renderViewport = pdfPage.getViewport({ scale: renderScale })
-
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.ceil(renderViewport.width))
-      canvas.height = Math.max(1, Math.ceil(renderViewport.height))
-      const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-      try {
-        const task = pdfPage.render({
-          canvas,
-          canvasContext: ctx,
-          viewport: renderViewport,
-          background: '#ffffff',
-        })
-        await task.promise
-      } finally {
-        pdfPage.cleanup()
-      }
-      rendered.push({
-        canvas,
-        widthPt: baseViewport.width,
-        heightPt: baseViewport.height,
-      })
+      rendered.push(await renderPdfPageToCanvas(pdfPage, renderScale, '#ffffff'))
       await nextTick()
     }
 
@@ -218,7 +187,6 @@ async function rasterizeWithBinaryQuality(
     return { hit: best, smallest: lowBytes }
   } finally {
     for (const p of rendered) releaseCanvas(p.canvas)
-    await closePdf(pdfJsDoc)
   }
 }
 
@@ -226,64 +194,45 @@ async function rasterizeWithBinaryQuality(
  * Low-memory streaming rasterizer for 5+ page PDFs (releases each canvas immediately).
  */
 async function rasterizePdfPagesStreaming(
-  sourceBuffer: ArrayBuffer,
+  pdfJsDoc: PDFDocumentProxy,
   renderScale: number,
   jpegQuality: number,
   signal?: AbortSignal,
   onPageProgress?: (done: number, total: number) => void,
 ): Promise<Uint8Array> {
   checkAbort(signal)
-  const pdfJsDoc = await openPdf(sourceBuffer)
-  try {
-    const outDoc = await PDFDocument.create()
-    const total = pdfJsDoc.numPages
+  const outDoc = await PDFDocument.create()
+  const total = pdfJsDoc.numPages
 
-    for (let pageNum = 1; pageNum <= total; pageNum++) {
+  for (let pageNum = 1; pageNum <= total; pageNum++) {
+    checkAbort(signal)
+    const pdfPage = await pdfJsDoc.getPage(pageNum)
+    const { canvas, widthPt, heightPt } = await renderPdfPageToCanvas(
+      pdfPage,
+      renderScale,
+      '#ffffff',
+    )
+    try {
       checkAbort(signal)
-      const pdfPage = await pdfJsDoc.getPage(pageNum)
-      const baseViewport = pdfPage.getViewport({ scale: 1 })
-      const renderViewport = pdfPage.getViewport({ scale: renderScale })
-
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(1, Math.ceil(renderViewport.width))
-      canvas.height = Math.max(1, Math.ceil(renderViewport.height))
-      const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-      try {
-        const task = pdfPage.render({
-          canvas,
-          canvasContext: ctx,
-          viewport: renderViewport,
-          background: '#ffffff',
-        })
-        await task.promise
-
-        checkAbort(signal)
-        const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', jpegQuality)
-        const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer())
-        const embedded = await outDoc.embedJpg(jpegBytes)
-        const outPage = outDoc.addPage([baseViewport.width, baseViewport.height])
-        outPage.drawImage(embedded, {
-          x: 0,
-          y: 0,
-          width: baseViewport.width,
-          height: baseViewport.height,
-        })
-      } finally {
-        releaseCanvas(canvas)
-        pdfPage.cleanup()
-      }
-
-      onPageProgress?.(pageNum, total)
-      await nextTick()
+      const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', jpegQuality)
+      const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer())
+      const embedded = await outDoc.embedJpg(jpegBytes)
+      const outPage = outDoc.addPage([widthPt, heightPt])
+      outPage.drawImage(embedded, {
+        x: 0,
+        y: 0,
+        width: widthPt,
+        height: heightPt,
+      })
+    } finally {
+      releaseCanvas(canvas)
     }
 
-    return await outDoc.save({ useObjectStreams: true })
-  } finally {
-    await closePdf(pdfJsDoc)
+    onPageProgress?.(pageNum, total)
+    await nextTick()
   }
+
+  return await outDoc.save({ useObjectStreams: true })
 }
 
 /**
@@ -296,156 +245,183 @@ export async function compressPdf(
   sourceBuffer: ArrayBuffer,
   options: PdfCompressOptions,
 ): Promise<PdfCompressResult> {
-  const { targetBytes, keepText, signal, onProgress } = options
+  const { targetBytes, keepText, password, signal, onProgress } = options
   const ceiling = safeByteCeiling(targetBytes)
   const originalSize = sourceBuffer.byteLength
   checkAbort(signal)
 
   onProgress?.(6, 'inspect')
-  const parsed = await PDFDocument.load(sourceBuffer, { ignoreEncryption: true })
-  const pageCount = parsed.getPageCount()
+  let parsed: PDFDocument | null = null
+  let preOpenedPdfJs: PDFDocumentProxy | null = null
+  let pageCount = 0
 
-  // Already strictly at least 2 KB under target: return untouched.
-  if (originalSize <= ceiling) {
-    onProgress?.(100, 'inspect')
-    return {
-      blob: toPdfBlob(sourceBuffer),
-      method: 'original',
-      reachedTarget: true,
-      textPreserved: true,
-      pageCount,
+  try {
+    parsed = await PDFDocument.load(sourceBuffer)
+    pageCount = parsed.getPageCount()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? '')
+    if (/encrypt/i.test(msg)) {
+      if (!password) {
+        const pwErr = new Error('This PDF is password-protected.')
+        pwErr.name = 'PasswordException'
+        throw pwErr
+      }
+      // Unlock encrypted PDF using PDF.js with the provided password (throws PasswordException if wrong).
+      preOpenedPdfJs = await openPdf(sourceBuffer, password)
+      pageCount = preOpenedPdfJs.numPages
+    } else {
+      throw err
     }
   }
 
-  let best: PdfCompressResult = {
-    blob: toPdfBlob(sourceBuffer),
-    method: 'original',
-    reachedTarget: false,
-    textPreserved: true,
-    pageCount,
-  }
-
-  const consider = (
-    bytes: Uint8Array,
-    method: PdfCompressMethod,
-    textPreserved: boolean,
-  ) => {
-    const fits = bytes.byteLength <= ceiling
-    const betterHit = fits && (!best.reachedTarget || bytes.byteLength > best.blob.size)
-    const smallerFallback = !best.reachedTarget && bytes.byteLength < best.blob.size
-    if (betterHit || smallerFallback) {
-      best = {
-        blob: toPdfBlob(bytes),
-        method,
-        reachedTarget: fits,
-        textPreserved,
+  try {
+    // Already strictly at least 2 KB under target: return untouched.
+    if (originalSize <= ceiling && parsed) {
+      onProgress?.(100, 'inspect')
+      return {
+        blob: toPdfBlob(sourceBuffer),
+        method: 'original',
+        reachedTarget: true,
+        textPreserved: true,
         pageCount,
       }
     }
-  }
 
-  // Stage 1: Lossless optimization
-  onProgress?.(14, 'lossless')
-  checkAbort(signal)
-  const losslessBytes = await parsed.save({ useObjectStreams: true })
-  consider(losslessBytes, 'optimized', true)
-  if (best.reachedTarget) {
-    onProgress?.(100, 'lossless')
-    return best
-  }
-
-  // Stage 2: Embedded JPEG image re-compression (keeps vector text & transparent signatures sharp)
-  const imagePasses = [
-    { scale: 1.0, quality: 0.86, pct: 24 },
-    { scale: 0.92, quality: 0.78, pct: 34 },
-    { scale: 0.8, quality: 0.7, pct: 44 },
-    { scale: 0.68, quality: 0.6, pct: 52 },
-    { scale: 0.54, quality: 0.48, pct: 58 },
-  ]
-  for (const pass of imagePasses) {
-    checkAbort(signal)
-    onProgress?.(pass.pct - 6, 'images')
-    const res = await recompressEmbeddedImages(
-      sourceBuffer,
-      pass.scale,
-      pass.quality,
-      signal,
-    )
-    if (res.touchedImages === 0) break
-    consider(res.bytes, 'images', true)
-    onProgress?.(pass.pct, 'images')
-    if (best.reachedTarget) {
-      onProgress?.(100, 'images')
-      return best
+    let best: PdfCompressResult = {
+      blob: toPdfBlob(sourceBuffer),
+      method: 'original',
+      reachedTarget: false,
+      textPreserved: true,
+      pageCount,
     }
-  }
 
-  // If user requested selectable text only, stop here cleanly.
-  if (keepText) {
-    onProgress?.(100, 'images')
-    return best
-  }
-
-  // Stage 3: Adaptive high-clarity rasterization to strictly hit `ceiling` (at least 2 KB under limit)
-  if (pageCount <= 4) {
-    const qualityScales = [
-      { scale: 1.85, minQ: 0.6, maxQ: 0.92, pct: 68 },
-      { scale: 1.5, minQ: 0.56, maxQ: 0.9, pct: 76 },
-      { scale: 1.22, minQ: 0.5, maxQ: 0.86, pct: 83 },
-      { scale: 0.98, minQ: 0.42, maxQ: 0.8, pct: 89 },
-      { scale: 0.78, minQ: 0.34, maxQ: 0.72, pct: 93 },
-      { scale: 0.6, minQ: 0.28, maxQ: 0.64, pct: 96 },
-      { scale: 0.45, minQ: 0.22, maxQ: 0.55, pct: 98 },
-      { scale: 0.32, minQ: 0.18, maxQ: 0.45, pct: 99 },
-    ]
-    for (const step of qualityScales) {
-      checkAbort(signal)
-      const { hit, smallest } = await rasterizeWithBinaryQuality(
-        sourceBuffer,
-        step.scale,
-        step.minQ,
-        step.maxQ,
-        ceiling,
-        signal,
-      )
-      onProgress?.(step.pct, 'rasterize')
-      if (hit) {
-        consider(hit, 'pages-as-images', false)
-        onProgress?.(100, 'rasterize')
-        return best
+    const consider = (
+      bytes: Uint8Array,
+      method: PdfCompressMethod,
+      textPreserved: boolean,
+    ) => {
+      const fits = bytes.byteLength <= ceiling
+      const betterHit = fits && (!best.reachedTarget || bytes.byteLength > best.blob.size)
+      const smallerFallback = !best.reachedTarget && bytes.byteLength < best.blob.size
+      if (betterHit || smallerFallback) {
+        best = {
+          blob: toPdfBlob(bytes),
+          method,
+          reachedTarget: fits,
+          textPreserved,
+          pageCount,
+        }
       }
-      consider(smallest, 'pages-as-images', false)
     }
-  } else {
-    const streamPasses = [
-      { scale: 1.5, quality: 0.76, basePct: 60, span: 8 },
-      { scale: 1.2, quality: 0.64, basePct: 68, span: 8 },
-      { scale: 0.95, quality: 0.52, basePct: 76, span: 7 },
-      { scale: 0.75, quality: 0.42, basePct: 83, span: 6 },
-      { scale: 0.56, quality: 0.34, basePct: 89, span: 5 },
-      { scale: 0.4, quality: 0.26, basePct: 94, span: 3 },
-      { scale: 0.28, quality: 0.2, basePct: 97, span: 2 },
-    ]
-    for (const pass of streamPasses) {
+
+    if (parsed) {
+      // Stage 1: Lossless optimization
+      onProgress?.(14, 'lossless')
       checkAbort(signal)
-      const bytes = await rasterizePdfPagesStreaming(
-        sourceBuffer,
-        pass.scale,
-        pass.quality,
-        signal,
-        (done, total) => {
-          const pct = pass.basePct + Math.round((done / Math.max(1, total)) * pass.span)
-          onProgress?.(Math.min(99, pct), 'rasterize')
-        },
-      )
-      consider(bytes, 'pages-as-images', false)
+      const losslessBytes = await parsed.save({ useObjectStreams: true })
+      consider(losslessBytes, 'optimized', true)
       if (best.reachedTarget) {
-        onProgress?.(100, 'rasterize')
+        onProgress?.(100, 'lossless')
+        return best
+      }
+
+      // Stage 2: Embedded JPEG image re-compression (keeps vector text & transparent signatures sharp)
+      const imagePasses = [
+        { scale: 1.0, quality: 0.86, pct: 24 },
+        { scale: 0.92, quality: 0.78, pct: 34 },
+        { scale: 0.8, quality: 0.7, pct: 44 },
+        { scale: 0.68, quality: 0.6, pct: 52 },
+        { scale: 0.54, quality: 0.48, pct: 58 },
+      ]
+      for (const pass of imagePasses) {
+        checkAbort(signal)
+        onProgress?.(pass.pct - 6, 'images')
+        const res = await recompressEmbeddedImages(
+          sourceBuffer,
+          pass.scale,
+          pass.quality,
+          signal,
+        )
+        if (res.touchedImages === 0) break
+        consider(res.bytes, 'images', true)
+        onProgress?.(pass.pct, 'images')
+        if (best.reachedTarget) {
+          onProgress?.(100, 'images')
+          return best
+        }
+      }
+
+      // If user requested selectable text only, stop here cleanly.
+      if (keepText) {
+        onProgress?.(100, 'images')
         return best
       }
     }
-  }
 
-  onProgress?.(100, 'rasterize')
-  return best
+    // Stage 3: Adaptive high-clarity rasterization to strictly hit `ceiling` (at least 2 KB under limit)
+    const pdfJsDoc = preOpenedPdfJs ?? (await openPdf(sourceBuffer, password))
+    preOpenedPdfJs = pdfJsDoc
+    if (pageCount <= 4) {
+      const qualityScales = [
+        { scale: 1.85, minQ: 0.6, maxQ: 0.92, pct: 68 },
+        { scale: 1.5, minQ: 0.56, maxQ: 0.9, pct: 76 },
+        { scale: 1.22, minQ: 0.5, maxQ: 0.86, pct: 83 },
+        { scale: 0.98, minQ: 0.42, maxQ: 0.8, pct: 89 },
+        { scale: 0.78, minQ: 0.34, maxQ: 0.72, pct: 93 },
+        { scale: 0.6, minQ: 0.28, maxQ: 0.64, pct: 96 },
+        { scale: 0.45, minQ: 0.22, maxQ: 0.55, pct: 98 },
+        { scale: 0.32, minQ: 0.18, maxQ: 0.45, pct: 99 },
+      ]
+      for (const step of qualityScales) {
+        checkAbort(signal)
+        const { hit, smallest } = await rasterizeWithBinaryQuality(
+          pdfJsDoc,
+          step.scale,
+          step.minQ,
+          step.maxQ,
+          ceiling,
+          signal,
+        )
+        onProgress?.(step.pct, 'rasterize')
+        if (hit) {
+          consider(hit, 'pages-as-images', false)
+          onProgress?.(100, 'rasterize')
+          return best
+        }
+        consider(smallest, 'pages-as-images', false)
+      }
+    } else {
+      const streamPasses = [
+        { scale: 1.5, quality: 0.76, basePct: 60, span: 8 },
+        { scale: 1.2, quality: 0.64, basePct: 68, span: 8 },
+        { scale: 0.95, quality: 0.52, basePct: 76, span: 7 },
+        { scale: 0.75, quality: 0.42, basePct: 83, span: 6 },
+        { scale: 0.56, quality: 0.34, basePct: 89, span: 5 },
+        { scale: 0.4, quality: 0.26, basePct: 94, span: 3 },
+        { scale: 0.28, quality: 0.2, basePct: 97, span: 2 },
+      ]
+      for (const pass of streamPasses) {
+        checkAbort(signal)
+        const bytes = await rasterizePdfPagesStreaming(
+          pdfJsDoc,
+          pass.scale,
+          pass.quality,
+          signal,
+          (done, total) => {
+            const pct = pass.basePct + Math.round((done / Math.max(1, total)) * pass.span)
+            onProgress?.(Math.min(99, pct), 'rasterize')
+          },
+        )
+        consider(bytes, 'pages-as-images', false)
+        if (best.reachedTarget) {
+          onProgress?.(100, 'rasterize')
+          return best
+        }
+      }
+    }
+    onProgress?.(100, 'rasterize')
+    return best
+  } finally {
+    await closePdf(preOpenedPdfJs)
+  }
 }

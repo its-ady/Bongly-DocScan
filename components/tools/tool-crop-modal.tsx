@@ -1,25 +1,21 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import {
-  Check,
-  Crop,
-  Loader2,
-  Maximize2,
-  RotateCw,
-  Scan,
-  X,
-} from 'lucide-react'
+import { Check, Crop, Loader2, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { CropEditor } from '@/components/crop-editor'
+import { CropToolbar } from '@/components/crop-toolbar'
 import { Button } from '@/components/ui/button'
 import { useBackButton } from '@/lib/use-back-button'
 import {
   cropImage,
   dataUrlToBlob,
   detectDocumentQuad,
+  fullImageQuad,
   getImageDimensions,
   rectToQuad,
   rotateImage90,
+  rotateQuad90Cw,
   warpPerspective,
   type Quad,
 } from '@/lib/image-utils'
@@ -59,23 +55,6 @@ function buildCenteredRatioQuad(w: number, h: number, ratio: number): Quad {
   })
 }
 
-function fullQuad(w: number, h: number): Quad {
-  return rectToQuad({ x: 0, y: 0, width: w, height: h })
-}
-
-function rotateQuadCW(q: Quad, oldH: number): Quad {
-  const rotPt = (p: { x: number; y: number }) => ({
-    x: oldH - p.y,
-    y: p.x,
-  })
-  return {
-    tl: rotPt(q.bl),
-    tr: rotPt(q.tl),
-    br: rotPt(q.tr),
-    bl: rotPt(q.br),
-  }
-}
-
 function isAxisAlignedRect(q: Quad): boolean {
   const eps = 1.5
   return (
@@ -109,14 +88,19 @@ export function ToolCropModal({
   const [mode, setMode] = useState<CropMode>(defaultMode)
   const [initialQuad, setInitialQuad] = useState<Quad | null>(null)
   const quadRef = useRef<Quad | null>(null)
+  const onCancelRef = useRef(onCancel)
   const [rotating, setRotating] = useState(false)
   const [applying, setApplying] = useState(false)
 
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
+
   useBackButton(true, () => {
-    if (!applying) onCancel()
+    if (!applying) onCancelRef.current()
   })
 
-  // Load initial image dimensions & sensible crop box
+  // Load initial image dimensions & sensible crop box (stable against parent re-renders)
   useEffect(() => {
     let cancelled = false
     ;(async () => {
@@ -138,13 +122,13 @@ export function ToolCropModal({
         quadRef.current = q
         setInitialQuad(q)
       } catch {
-        if (!cancelled) onCancel()
+        if (!cancelled) onCancelRef.current()
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [src, defaultMode, onCancel])
+  }, [src, defaultMode])
 
   const handleModeChange = (nextMode: CropMode) => {
     setMode(nextMode)
@@ -177,13 +161,18 @@ export function ToolCropModal({
     try {
       const rotated = await rotateImage90(workingSrc)
       const nextDims = { width: dims.height, height: dims.width }
-      const rotatedQuad = quadRef.current
-        ? rotateQuadCW(quadRef.current, dims.height)
-        : fullQuad(nextDims.width, nextDims.height)
+      const lockedRatio = MODE_OPTIONS.find((m) => m.id === mode)?.ratio
+      const rotatedQuad = lockedRatio
+        ? buildCenteredRatioQuad(nextDims.width, nextDims.height, lockedRatio)
+        : quadRef.current
+          ? rotateQuad90Cw(quadRef.current, dims.width, dims.height)
+          : fullImageQuad(nextDims.width, nextDims.height)
       setDims(nextDims)
       setWorkingSrc(rotated)
       quadRef.current = rotatedQuad
       setInitialQuad(rotatedQuad)
+    } catch {
+      toast.error('Could not rotate image. Please try again.')
     } finally {
       setRotating(false)
     }
@@ -191,14 +180,24 @@ export function ToolCropModal({
 
   const handleAutoDetect = async () => {
     if (rotating || applying) return
-    const detected = await detectDocumentQuad(workingSrc)
-    quadRef.current = detected
-    setInitialQuad(detected)
+    try {
+      if (MODE_OPTIONS.find((m) => m.id === mode)?.ratio) {
+        setMode('perspective')
+      }
+      const detected = await detectDocumentQuad(workingSrc)
+      quadRef.current = detected
+      setInitialQuad(detected)
+    } catch {
+      toast.error('Could not auto-detect edges.')
+    }
   }
 
   const handleFullImage = () => {
     if (!dims || rotating || applying) return
-    const full = fullQuad(dims.width, dims.height)
+    if (MODE_OPTIONS.find((m) => m.id === mode)?.ratio) {
+      setMode('free-rect')
+    }
+    const full = fullImageQuad(dims.width, dims.height)
     quadRef.current = full
     setInitialQuad(full)
   }
@@ -235,6 +234,8 @@ export function ToolCropModal({
         { type: 'image/jpeg' },
       )
       onConfirm({ file: croppedFile, width: outDims.width, height: outDims.height })
+    } catch {
+      toast.error('Could not apply crop. Please try again.')
     } finally {
       setApplying(false)
     }
@@ -333,36 +334,17 @@ export function ToolCropModal({
             ))}
           </div>
 
-          {/* Utility pills: Rotate, Auto, Full */}
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              disabled={rotating || applying}
-              onClick={handleRotate}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
-            >
-              <RotateCw className={cn('h-3.5 w-3.5', rotating && 'animate-spin')} />
-              Rotate
-            </button>
-            <button
-              type="button"
-              disabled={rotating || applying}
-              onClick={handleAutoDetect}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
-            >
-              <Scan className="h-3.5 w-3.5" />
-              Auto
-            </button>
-            <button
-              type="button"
-              disabled={rotating || applying}
-              onClick={handleFullImage}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-              Full
-            </button>
-          </div>
+          {/* Shared utility toolbar: Auto, Full, Rotate */}
+          <CropToolbar
+            showEnhance={false}
+            variant="dark"
+            rotating={rotating}
+            disabled={rotating || applying}
+            onAutoDetect={handleAutoDetect}
+            onFullImage={handleFullImage}
+            onRotate={handleRotate}
+            className="mx-auto w-full max-w-sm"
+          />
         </div>
       </footer>
     </div>

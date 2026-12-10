@@ -13,7 +13,6 @@ import {
   FileSignature,
   ImagePlus,
   Loader2,
-  Lock,
   Maximize2,
   PenTool,
   Plus,
@@ -29,9 +28,11 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   FileDropZone,
+  PdfPasswordCard,
   ToolErrorBanner,
   prefixedToolFilename,
 } from '@/components/tools/tool-shared'
+import { isPdfFile } from '@/lib/file-utils'
 import { formatBytes } from '@/lib/i18n'
 import { compressPdf } from '@/lib/pdf-compress'
 import {
@@ -316,7 +317,6 @@ export function PdfSignerTool({
 
   // Password prompt for encrypted PDFs
   const [pendingLockedFile, setPendingLockedFile] = useState<File | null>(null)
-  const [pdfPassword, setPdfPassword] = useState('')
   const loadedInitialRef = useRef<File | null>(null)
 
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -413,7 +413,7 @@ export function PdfSignerTool({
   }, [pdf])
 
   const openSelectedPdf = useCallback(async (selectedFile: File, password?: string) => {
-    if (selectedFile.type !== 'application/pdf' && !/\.pdf$/i.test(selectedFile.name)) {
+    if (!isPdfFile(selectedFile)) {
       setError('Please select a valid PDF file.')
       return
     }
@@ -429,7 +429,6 @@ export function PdfSignerTool({
       setHistory([])
       setSelectedId(null)
       setPendingLockedFile(null)
-      setPdfPassword('')
     } catch (e) {
       if (isPasswordPdfError(e)) {
         setPendingLockedFile(selectedFile)
@@ -847,55 +846,16 @@ export function PdfSignerTool({
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
         {pendingLockedFile ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              void openSelectedPdf(pendingLockedFile, pdfPassword)
+          <PdfPasswordCard
+            filename={pendingLockedFile.name}
+            loading={loadingPdf}
+            error={error}
+            onSubmit={(pw) => void openSelectedPdf(pendingLockedFile, pw.trim())}
+            onCancel={() => {
+              setPendingLockedFile(null)
+              setError(null)
             }}
-            className="flex flex-col gap-4 rounded-2xl border border-[#e0e4f8] bg-white p-6 shadow-[0_4px_24px_rgba(9,29,189,0.08)]"
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#DB7532]/12 text-[#DB7532]">
-                <Lock className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-[#141413]">Password-Protected PDF</p>
-                <p className="truncate text-xs text-[#5a5a6a]">{pendingLockedFile.name}</p>
-              </div>
-            </div>
-
-            <input
-              type="password"
-              value={pdfPassword}
-              onChange={(e) => setPdfPassword(e.target.value)}
-              placeholder="Enter PDF password"
-              autoFocus
-              className="h-11 rounded-full border border-[#e0e4f8] bg-[#f4f5fb] px-4 text-sm text-[#141413] outline-none focus:border-[#091DBD] focus:bg-white"
-            />
-
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setPendingLockedFile(null)
-                  setPdfPassword('')
-                  setError(null)
-                }}
-                className="h-11 flex-1 rounded-full"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={!pdfPassword || loadingPdf}
-                className="h-11 flex-[1.5] rounded-full font-bold"
-              >
-                {loadingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                Unlock PDF
-              </Button>
-            </div>
-          </form>
+          />
         ) : (
           <FileDropZone
             accept="application/pdf,.pdf"
@@ -908,14 +868,14 @@ export function PdfSignerTool({
           />
         )}
 
-        {loadingPdf && (
+        {loadingPdf && !pendingLockedFile && (
           <p className="flex items-center justify-center gap-2 text-sm font-medium text-[#5a5a6a]">
             <Loader2 className="h-4 w-4 animate-spin text-[#091DBD]" />
             Opening PDF...
           </p>
         )}
 
-        {error && <ToolErrorBanner message={error} />}
+        {error && !pendingLockedFile && <ToolErrorBanner message={error} />}
       </div>
     )
   }

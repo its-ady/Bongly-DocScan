@@ -9,18 +9,13 @@ import {
   ChevronRight,
   Copy,
   Crop,
-  Download,
-  Eye,
-  EyeOff,
   FilePlus2,
   Layers,
   Loader2,
   Lock,
   Plus,
-  Printer,
   RotateCw,
   Scissors,
-  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -29,22 +24,38 @@ import {
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { CropEditor } from '@/components/crop-editor'
+import { CropToolbar } from '@/components/crop-toolbar'
 import { FolderTabHeader } from '@/components/ui/folder-tab'
 import {
   FileDropZone,
+  PdfExportActions,
+  PdfPasswordCard,
   ToolErrorBanner,
   prefixedToolFilename,
+  type PdfExportActionType,
 } from '@/components/tools/tool-shared'
-import { getImageDimensions, limitImageSize, type Quad } from '@/lib/image-utils'
+import { isPdfFile, readFileAsDataUrl } from '@/lib/file-utils'
+import {
+  detectDocumentQuad,
+  enhanceImage,
+  fullImageQuad,
+  getImageDimensions,
+  limitImageSize,
+  rotateImage90,
+  rotateQuad90Cw,
+  type Quad,
+} from '@/lib/image-utils'
+import { rotateQuadBox90InPlace } from '@/lib/crop-quad-math'
 import {
   DOC_PRESETS,
   PRINT_PAPERS,
   DEFAULT_PAIR_GAP_MM,
+  SAFE_MARGIN_MM,
+  TOP_MARGIN_MM,
   computeFreeSpaceMm,
   computeInitialCropRectPx,
   computeItemOverflowMm,
   findNextSlotMm,
-  getCropAspectRatio,
   getDocPreset,
   getItemBoxMm,
   getPaperDimensionsMm,
@@ -61,7 +72,6 @@ import {
   buildIdPrintSheetPdf,
   cropLockedCard300Dpi,
   renderPdfPageUltraSharp,
-  rotateDataUrl90Cw,
 } from '@/lib/id-print-engine'
 import {
   closePdf,
@@ -70,8 +80,9 @@ import {
   openPdf,
 } from '@/lib/pdfjs'
 import { formatBytes } from '@/lib/i18n'
-import { printPdfBlob, triggerDownload } from '@/lib/pdf-utils'
-import { cn } from '@/lib/utils'
+import { printPdfBlob, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
+import { isImageFile } from '@/lib/tool-image-engine'
+import { cn, createSafeId } from '@/lib/utils'
 
 interface Props {
   customerName?: string
@@ -80,48 +91,6 @@ interface Props {
 type StudioStage = 'crop' | 'sheet'
 
 const PASSPORT_COPY_OPTIONS = [1, 2, 4, 6, 8] as const
-
-function buildCenteredLockedQuad(
-  imgW: number,
-  imgH: number,
-  ratio: number,
-  anchorCenter?: { x: number; y: number },
-  targetArea?: number,
-): Quad {
-  const maxW = imgW * 0.78
-  const maxH = imgH * 0.78
-  let w: number
-  let h: number
-  if (targetArea && targetArea > 0) {
-    w = Math.sqrt(targetArea * ratio)
-    h = w / ratio
-    if (w > maxW) {
-      w = maxW
-      h = w / ratio
-    }
-    if (h > maxH) {
-      h = maxH
-      w = h * ratio
-    }
-  } else {
-    w = imgW * 0.72
-    h = w / ratio
-    if (h > imgH * 0.72) {
-      h = imgH * 0.72
-      w = h * ratio
-    }
-  }
-  const cx = anchorCenter ? anchorCenter.x : imgW / 2
-  const cy = anchorCenter ? anchorCenter.y : imgH / 2
-  const left = Math.max(0, Math.min(imgW - w, cx - w / 2))
-  const top = Math.max(0, Math.min(imgH - h, cy - h / 2))
-  return {
-    tl: { x: left, y: top },
-    tr: { x: left + w, y: top },
-    br: { x: left + w, y: top + h },
-    bl: { x: left, y: top + h },
-  }
-}
 
 function makeRulerTicks(totalMm: number): number[] {
   const step = totalMm <= 160 ? 20 : 30
@@ -151,18 +120,18 @@ export function IdPrintStudioTool({ customerName }: Props) {
 
   // Password prompt for encrypted government PDFs (e-Aadhaar, e-PAN, etc.)
   const [passwordNeeded, setPasswordNeeded] = useState(false)
-  const [passwordInput, setPasswordInput] = useState('')
-  const [passwordVisible, setPasswordVisible] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)
 
-  // Step 1 Locked Preset & Front/Back Crop state
+  // Step 1 Locked Output Size + Free 4-Corner Perspective Crop state
   const [presetId, setPresetId] = useState<DocPresetId>('standard-id')
   const [dualSide, setDualSide] = useState<boolean>(true)
+  const [boxRotated, setBoxRotated] = useState<boolean>(false)
   const [activeSide, setActiveSide] = useState<'front' | 'back'>('front')
   const [pendingFrontSrc, setPendingFrontSrc] = useState<string | null>(null)
-  const [cropBoxRotated, setCropBoxRotated] = useState<boolean>(false)
   const [passportCopies, setPassportCopies] = useState<number>(4)
-  const [sharpBoost, setSharpBoost] = useState<boolean>(true)
+  const [enhancedPageSrc, setEnhancedPageSrc] = useState<string | null>(null)
+  const [enhanced, setEnhanced] = useState<boolean>(false)
+  const [actionBusy, setActionBusy] = useState<boolean>(false)
   const [cropQuad, setCropQuad] = useState<Quad | null>(null)
   const liveQuadRef = useRef<Quad | null>(null)
   const [croppingBusy, setCroppingBusy] = useState(false)
@@ -175,7 +144,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
   const [cutMarks, setCutMarks] = useState<boolean>(true)
   const [items, setItems] = useState<SheetItem[]>([])
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
-  const [exportBusy, setExportBusy] = useState<'save' | 'print' | null>(null)
+  const [exportBusy, setExportBusy] = useState<PdfExportActionType | null>(null)
 
   // Sheet stage drag-to-reposition refs
   const paperElRef = useRef<HTMLDivElement>(null)
@@ -199,23 +168,23 @@ export function IdPrintStudioTool({ customerName }: Props) {
   }, [])
 
   const activePreset = getDocPreset(presetId)
-  const cropRatio = getCropAspectRatio(presetId, dualSide, cropBoxRotated)
   const paperDims = getPaperDimensionsMm(paperId, orientation)
   const paperSpec = getPaperSpec(paperId)
+  const displayPageSrc = enhanced && enhancedPageSrc ? enhancedPageSrc : pageSrc
 
   const resetCropBox = useCallback(
     (
       dims: { width: number; height: number },
       nextPresetId: DocPresetId,
       nextDual: boolean,
-      nextRotated = false,
+      nextBoxRotated = false,
     ) => {
       const rect = computeInitialCropRectPx(
         dims.width,
         dims.height,
         nextPresetId,
         nextDual,
-        nextRotated,
+        nextBoxRotated,
       )
       const q: Quad = {
         tl: { x: rect.x, y: rect.y },
@@ -242,8 +211,10 @@ export function IdPrintStudioTool({ customerName }: Props) {
         const rendered = await renderPdfPageUltraSharp(doc, pageNum)
         setCurrentPage(pageNum)
         setPageSrc(rendered.src)
+        setEnhancedPageSrc(null)
+        setEnhanced(false)
+        setBoxRotated(false)
         setPageDims({ width: rendered.width, height: rendered.height })
-        setCropBoxRotated(false)
         resetCropBox(
           { width: rendered.width, height: rendered.height },
           targetPreset,
@@ -270,7 +241,6 @@ export function IdPrintStudioTool({ customerName }: Props) {
         pdfDocRef.current = doc
         setPageCount(doc.numPages)
         setPasswordNeeded(false)
-        setPasswordInput('')
         await renderPageNumber(doc, 1, presetId, dualSide)
       } catch (err) {
         if (isPasswordPdfError(err)) {
@@ -298,12 +268,10 @@ export function IdPrintStudioTool({ customerName }: Props) {
     setPasswordNeeded(false)
     setPendingFrontSrc(null)
     setActiveSide('front')
+    setBoxRotated(false)
     setSourceName(file.name)
 
-    const isPdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-
-    if (isPdf) {
+    if (isPdfFile(file)) {
       try {
         const buf = await file.arrayBuffer()
         setPdfBuffer(buf)
@@ -314,7 +282,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
       return
     }
 
-    if (!file.type.startsWith('image/')) {
+    if (!isImageFile(file)) {
       setSourceError('Please select a PDF or image file (JPG / PNG / WebP).')
       return
     }
@@ -327,15 +295,12 @@ export function IdPrintStudioTool({ customerName }: Props) {
       setPageCount(1)
       setCurrentPage(1)
 
-      const raw = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result as string)
-        reader.onerror = () => reject(new Error('Could not read image.'))
-        reader.readAsDataURL(file)
-      })
+      const raw = await readFileAsDataUrl(file)
       const limited = await limitImageSize(raw, 2800)
       const dims = await getImageDimensions(limited)
       setPageSrc(limited)
+      setEnhancedPageSrc(null)
+      setEnhanced(false)
       setPageDims(dims)
       resetCropBox(dims, presetId, dualSide)
     } catch {
@@ -350,9 +315,9 @@ export function IdPrintStudioTool({ customerName }: Props) {
     const nextDual = spec.defaultDualSide
     setPresetId(nextId)
     setDualSide(nextDual)
+    setBoxRotated(false)
     setActiveSide('front')
     setPendingFrontSrc(null)
-    setCropBoxRotated(false)
     if (pageDims) {
       resetCropBox(pageDims, nextId, nextDual, false)
     }
@@ -363,46 +328,92 @@ export function IdPrintStudioTool({ customerName }: Props) {
     setDualSide(nextDual)
     setActiveSide('front')
     setPendingFrontSrc(null)
-    setCropBoxRotated(false)
     if (pageDims) {
-      resetCropBox(pageDims, presetId, nextDual, false)
+      resetCropBox(pageDims, presetId, nextDual, boxRotated)
     }
   }
 
-  const handleToggleCropBoxRotate = () => {
+  const handleToggleRotateBox = () => {
     if (!pageDims) return
-    const nextRotated = !cropBoxRotated
-    setCropBoxRotated(nextRotated)
-    const nextRatio = getCropAspectRatio(presetId, dualSide, nextRotated)
-    const cur = liveQuadRef.current
-    if (cur) {
-      const minX = Math.min(cur.tl.x, cur.tr.x, cur.br.x, cur.bl.x)
-      const maxX = Math.max(cur.tl.x, cur.tr.x, cur.br.x, cur.bl.x)
-      const minY = Math.min(cur.tl.y, cur.tr.y, cur.br.y, cur.bl.y)
-      const maxY = Math.max(cur.tl.y, cur.tr.y, cur.br.y, cur.bl.y)
-      const anchor = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
-      const area = Math.max(100, (maxX - minX) * (maxY - minY))
-      const q = buildCenteredLockedQuad(pageDims.width, pageDims.height, nextRatio, anchor, area)
-      setCropQuad(q)
-      liveQuadRef.current = q
+    const next = !boxRotated
+    setBoxRotated(next)
+    const base = liveQuadRef.current ?? cropQuad
+    if (base) {
+      const rotated = rotateQuadBox90InPlace(base, pageDims.width, pageDims.height)
+      setCropQuad(rotated)
+      liveQuadRef.current = rotated
     } else {
-      resetCropBox(pageDims, presetId, dualSide, nextRotated)
+      resetCropBox(pageDims, presetId, dualSide, next)
     }
+  }
+
+  const handleAutoDetectCrop = async () => {
+    if (!pageSrc || actionBusy || loadingSource) return
+    setActionBusy(true)
+    try {
+      const detected = await detectDocumentQuad(pageSrc)
+      setCropQuad(detected)
+      liveQuadRef.current = detected
+    } catch {
+      toast.error('Auto-detect failed.')
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleFullImageCrop = () => {
+    if (!pageDims) return
+    const full = fullImageQuad(pageDims.width, pageDims.height)
+    setCropQuad(full)
+    liveQuadRef.current = full
   }
 
   const handleRotateSourcePage = async () => {
-    if (!pageSrc || loadingSource) return
-    setLoadingSource(true)
+    if (!pageSrc || loadingSource || actionBusy) return
+    setActionBusy(true)
     try {
-      const rotatedSrc = await rotateDataUrl90Cw(pageSrc)
-      const dims = await getImageDimensions(rotatedSrc)
+      const oldDims = pageDims ?? (await getImageDimensions(pageSrc))
+      const oldQuad = liveQuadRef.current ?? cropQuad
+
+      const rotatedSrc = await rotateImage90(pageSrc, 'image/png')
+      const rotatedEnhanced =
+        enhanced && enhancedPageSrc ? await rotateImage90(enhancedPageSrc, 'image/png') : null
+      const newDims = { width: oldDims.height, height: oldDims.width }
+
       setPageSrc(rotatedSrc)
-      setPageDims(dims)
-      resetCropBox(dims, presetId, dualSide, cropBoxRotated)
+      setEnhancedPageSrc(rotatedEnhanced)
+      if (!rotatedEnhanced) setEnhanced(false)
+      setPageDims(newDims)
+
+      if (oldQuad) {
+        const rotatedQuad = rotateQuad90Cw(oldQuad, oldDims.width, oldDims.height)
+        setCropQuad(rotatedQuad)
+        liveQuadRef.current = rotatedQuad
+      } else {
+        resetCropBox(newDims, presetId, dualSide)
+      }
     } catch {
       toast.error('Could not rotate page.')
     } finally {
-      setLoadingSource(false)
+      setActionBusy(false)
+    }
+  }
+
+  const handleToggleEnhance = async () => {
+    if (!pageSrc || actionBusy || loadingSource) return
+    if (enhanced) {
+      setEnhanced(false)
+      return
+    }
+    setActionBusy(true)
+    try {
+      const src = enhancedPageSrc ?? (await enhanceImage(pageSrc))
+      setEnhancedPageSrc(src)
+      setEnhanced(true)
+    } catch {
+      toast.error('Could not enhance the image.')
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -410,8 +421,10 @@ export function IdPrintStudioTool({ customerName }: Props) {
     (frontSrc: string, backSrc?: string) => {
       const preset = getDocPreset(presetId)
       const copiesToAdd = presetId === 'passport-photo' ? Math.max(1, passportCopies) : 1
-      const pairSideBySideW = preset.splitWidthMm * 2 + DEFAULT_PAIR_GAP_MM
-      const pairTopBottomH = preset.splitHeightMm * 2 + DEFAULT_PAIR_GAP_MM
+      const effSplitW = boxRotated ? preset.splitHeightMm : preset.splitWidthMm
+      const effSplitH = boxRotated ? preset.splitWidthMm : preset.splitHeightMm
+      const pairSideBySideW = effSplitW * 2 + DEFAULT_PAIR_GAP_MM
+      const pairTopBottomH = effSplitH * 2 + DEFAULT_PAIR_GAP_MM
       // On narrower papers (like 4x6 portrait or A5 portrait), default a dual-side pair to top-bottom if it fits better!
       const pairArrangement: PairArrangement =
         backSrc &&
@@ -427,15 +440,16 @@ export function IdPrintStudioTool({ customerName }: Props) {
 
       for (let i = 0; i < copiesToAdd; i++) {
         const draft: SheetItem = {
-          id: crypto.randomUUID(),
+          id: createSafeId('sheet'),
           presetId,
           label: `${preset.shortLabel} #${baseCount + i + 1}`,
           frontSrc,
           backSrc,
           pairArrangement,
           pairGapMm: DEFAULT_PAIR_GAP_MM,
-          xMm: 4,
-          yMm: 4,
+          xMm: SAFE_MARGIN_MM,
+          yMm: TOP_MARGIN_MM,
+          swappedMm: boxRotated || undefined,
           rotated: false,
         }
         const box = getItemBoxMm(draft)
@@ -461,10 +475,11 @@ export function IdPrintStudioTool({ customerName }: Props) {
       setPendingFrontSrc(null)
       setActiveSide('front')
       setStage('sheet')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
 
       const addedLabel =
         added.length > 1
-          ? `${added.length} × ${preset.shortLabel} (35×45 mm)`
+          ? `${added.length} × ${preset.shortLabel} (${boxRotated ? '45×35' : '35×45'} mm)`
           : added[0]?.label ?? preset.shortLabel
 
       if (allFit) {
@@ -476,6 +491,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
       }
     },
     [
+      boxRotated,
       defaultPairLayout,
       items,
       paperDims.heightMm,
@@ -487,22 +503,21 @@ export function IdPrintStudioTool({ customerName }: Props) {
   )
 
   const handleCropAction = async () => {
-    if (!pageSrc || !liveQuadRef.current) return
+    if (!displayPageSrc || !liveQuadRef.current) return
     setCroppingBusy(true)
     try {
       const cropped = await cropLockedCard300Dpi(
-        pageSrc,
+        displayPageSrc,
         liveQuadRef.current,
         presetId,
         dualSide,
-        sharpBoost,
-        cropBoxRotated,
+        boxRotated,
       )
 
       if (dualSide && activePreset.supportsDualSide && activeSide === 'front') {
         setPendingFrontSrc(cropped)
         setActiveSide('back')
-        toast.success('Front cropped! Now position the box over the Back side.')
+        toast.success('Front cropped & straightened! Now drag the 4 corners over the Back side.')
         return
       }
 
@@ -556,7 +571,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
     const slot = findNextSlotMm(items, box.widthMm, box.heightMm, paperDims.widthMm, paperDims.heightMm)
     const copy: SheetItem = {
       ...source,
-      id: crypto.randomUUID(),
+      id: createSafeId('sheet'),
       label: `${source.label} (Copy)`,
       xMm: slot.xMm,
       yMm: slot.yMm,
@@ -656,7 +671,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
     }
   }, [items, paperDims.heightMm, paperDims.widthMm])
 
-  const handleExportSheet = async (mode: 'save' | 'print') => {
+  const handleExportSheet = async (mode: PdfExportActionType) => {
     if (items.length === 0) {
       toast.error('Crop and add at least one card or document first.')
       return
@@ -676,9 +691,14 @@ export function IdPrintStudioTool({ customerName }: Props) {
         `${paperId}_${orientation}`,
         'pdf',
       )
-      if (mode === 'save') {
+      if (mode === 'download') {
         triggerDownload(blob, filename)
         toast.success(`Saved 300 DPI ${paperSpec.shortLabel} PDF (${formatBytes(blob.size)})`)
+      } else if (mode === 'share') {
+        const outcome = await shareFileBlob(blob, filename, filename)
+        if (outcome === 'downloaded') {
+          toast.success(`Saved 300 DPI ${paperSpec.shortLabel} PDF (${formatBytes(blob.size)})`)
+        }
       } else {
         const outcome = await printPdfBlob(blob, filename)
         if (outcome === 'downloaded') {
@@ -696,21 +716,21 @@ export function IdPrintStudioTool({ customerName }: Props) {
   const topTicks = useMemo(() => makeRulerTicks(paperDims.widthMm), [paperDims.widthMm])
   const leftTicks = useMemo(() => makeRulerTicks(paperDims.heightMm), [paperDims.heightMm])
 
-  const rawCropW =
+  const baseCropW =
     dualSide && activePreset.supportsDualSide
       ? activePreset.splitWidthMm
       : activePreset.singleWidthMm
-  const rawCropH =
+  const baseCropH =
     dualSide && activePreset.supportsDualSide
       ? activePreset.splitHeightMm
       : activePreset.singleHeightMm
-  const shownCropW = cropBoxRotated ? rawCropH : rawCropW
-  const shownCropH = cropBoxRotated ? rawCropW : rawCropH
+  const shownCropW = boxRotated ? baseCropH : baseCropW
+  const shownCropH = boxRotated ? baseCropW : baseCropH
 
   const currentCropLabel =
     dualSide && activePreset.supportsDualSide
-      ? `${activeSide === 'front' ? 'Front' : 'Back'} · ${shownCropW} × ${shownCropH} mm${cropBoxRotated ? ' (90°)' : ''}`
-      : `${activePreset.shortLabel} · ${shownCropW} × ${shownCropH} mm${cropBoxRotated ? ' (90°)' : ''}`
+      ? `${activeSide === 'front' ? 'Front' : 'Back'} · Output ${shownCropW} × ${shownCropH} mm`
+      : `${activePreset.shortLabel} · Output ${shownCropW} × ${shownCropH} mm`
 
   return (
     <div className="space-y-4">
@@ -779,34 +799,18 @@ export function IdPrintStudioTool({ customerName }: Props) {
 
         {/* Right Quick Actions depending on Stage */}
         {stage === 'sheet' ? (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={items.length === 0 || exportBusy !== null}
-              onClick={() => void handleExportSheet('save')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border-[1.5px] border-[#029E76] bg-white px-3.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white disabled:pointer-events-none disabled:opacity-45"
-            >
-              {exportBusy === 'save' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              Save 300 DPI PDF
-            </button>
-            <Button
-              type="button"
-              disabled={items.length === 0 || exportBusy !== null}
-              onClick={() => void handleExportSheet('print')}
-              className="h-9 rounded-full px-4 text-xs font-semibold"
-            >
-              {exportBusy === 'print' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Printer className="h-3.5 w-3.5" />
-              )}
-              Print Now
-            </Button>
-          </div>
+          <PdfExportActions
+            size="sm"
+            primaryAction="print"
+            downloadLabel="Save 300 DPI PDF"
+            printLabel="Print Now"
+            shareLabel="Share"
+            disabled={items.length === 0}
+            busyAction={exportBusy}
+            onShare={() => void handleExportSheet('share')}
+            onDownload={() => void handleExportSheet('download')}
+            onPrint={() => void handleExportSheet('print')}
+          />
         ) : (
           <div className="flex items-center gap-2">
             {pageSrc && (
@@ -841,87 +845,18 @@ export function IdPrintStudioTool({ customerName }: Props) {
           <div className="space-y-3 lg:col-span-8">
             {/* Password Unlock Dialog Card for Encrypted Government PDFs */}
             {passwordNeeded && pdfBuffer ? (
-              <div className="rounded-2xl border border-[#e0e4f8] bg-white p-6 shadow-[0_6px_24px_rgba(9,29,189,0.07)]">
-                <div className="mx-auto max-w-sm space-y-4 text-center">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DB7532]/15 text-[#DB7532]">
-                    <Lock className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-bold text-[#141413]">
-                      Password-Protected PDF
-                    </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-[#5a5a6a]">
-                      Enter the password for <span className="font-semibold text-[#141413]">{sourceName}</span> (e.g. e-Aadhaar: first 4 letters + birth year, e-PAN: DDMMYYYY).
-                    </p>
-                  </div>
-
-                  <form
-                    className="space-y-3"
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      if (!passwordInput.trim()) {
-                        setPasswordError('Please enter the PDF password.')
-                        return
-                      }
-                      void openPdfBufferWithPassword(pdfBuffer, passwordInput.trim())
-                    }}
-                  >
-                    <div className="relative">
-                      <input
-                        type={passwordVisible ? 'text' : 'password'}
-                        value={passwordInput}
-                        onChange={(e) => {
-                          setPasswordInput(e.target.value)
-                          setPasswordError(null)
-                        }}
-                        autoFocus
-                        placeholder="Enter PDF password"
-                        aria-label="PDF password"
-                        className="h-11 w-full rounded-full border border-[#e0e4f8] bg-[#f4f5fb] pl-4 pr-11 text-sm font-medium text-[#141413] outline-none focus:border-[#091DBD] focus:bg-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setPasswordVisible((v) => !v)}
-                        aria-label={passwordVisible ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[#5a5a6a] hover:bg-white hover:text-[#141413]"
-                      >
-                        {passwordVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-
-                    {passwordError && (
-                      <p className="text-xs font-semibold text-red-600">{passwordError}</p>
-                    )}
-
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          setPasswordNeeded(false)
-                          setPdfBuffer(null)
-                          setSourceName('')
-                        }}
-                        className="h-10 flex-1 rounded-full text-xs font-semibold"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        disabled={loadingSource}
-                        className="h-10 flex-[1.5] rounded-full text-xs font-semibold"
-                      >
-                        {loadingSource ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Lock className="h-3.5 w-3.5" />
-                        )}
-                        Unlock PDF
-                      </Button>
-                    </div>
-                  </form>
-                </div>
-              </div>
+              <PdfPasswordCard
+                filename={sourceName}
+                hint="Enter the password for this PDF (e.g. e-Aadhaar: first 4 letters + birth year, e-PAN: DDMMYYYY)."
+                loading={loadingSource}
+                error={passwordError}
+                onSubmit={(pw) => void openPdfBufferWithPassword(pdfBuffer, pw.trim())}
+                onCancel={() => {
+                  setPasswordNeeded(false)
+                  setPdfBuffer(null)
+                  setSourceName('')
+                }}
+              />
             ) : loadingSource ? (
               <div className="flex min-h-[340px] flex-col items-center justify-center gap-3 rounded-2xl border border-[#e0e4f8] bg-white p-8 text-center">
                 <div className="h-12 w-12 animate-pulse rounded-2xl bg-[#091DBD]/12" />
@@ -943,7 +878,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
             ) : (
               /* Active High-Res PDF / Image Cropper */
               <div className="overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white shadow-[0_6px_24px_rgba(9,29,189,0.06)]">
-                {/* Crop Header Bar: Active Side + 90° Crop Box Rotation + Page Rotate + PDF Pager */}
+                {/* Crop Header Bar: Active Side + Filename + PDF Pager */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8eaf6] bg-[#fafbff] px-3.5 py-2.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -968,35 +903,28 @@ export function IdPrintStudioTool({ customerName }: Props) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {/* 90° Crop Box Rotation Toggle */}
                     <button
                       type="button"
-                      onClick={handleToggleCropBoxRotate}
-                      aria-pressed={cropBoxRotated}
-                      title="Rotate crop box 90°"
+                      onClick={handleToggleRotateBox}
+                      disabled={loadingSource || actionBusy || !pageDims}
+                      aria-pressed={boxRotated}
+                      title="Rotate crop box 90° (switches output between landscape & portrait)"
                       className={cn(
-                        'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors',
-                        cropBoxRotated
-                          ? 'border-[1.5px] border-[#DB7532] bg-[#DB7532]/12 text-[#DB7532]'
-                          : 'border-[#d8dff2] bg-white text-[#141413] hover:border-[#DB7532] hover:text-[#DB7532]',
+                        'inline-flex h-7 items-center gap-1 rounded-full border-[1.5px] px-2.5 text-[11px] font-bold transition-colors disabled:opacity-45',
+                        boxRotated
+                          ? 'border-[#091DBD] bg-[#091DBD]/12 text-[#091DBD]'
+                          : 'border-[#091DBD]/35 bg-white text-[#091DBD] hover:border-[#091DBD] hover:bg-[#091DBD]/6',
                       )}
                     >
-                      <RotateCw className="h-3.5 w-3.5" />
-                      {cropBoxRotated ? 'Box 90° ON' : 'Rotate Box 90°'}
+                      <RotateCw className="h-3 w-3" />
+                      {boxRotated ? 'Box 90°' : 'Rotate Box'}
                     </button>
 
-                    {/* Rotate Entire Page 90° CW for sideways / upside-down scans */}
-                    <button
-                      type="button"
-                      disabled={loadingSource}
-                      onClick={() => void handleRotateSourcePage()}
-                      title="Rotate page 90° clockwise"
-                      aria-label="Rotate Page 90°"
-                      className="inline-flex h-7 items-center gap-1 rounded-full border border-[#d8dff2] bg-white px-2.5 text-[11px] font-semibold text-[#5a5a6a] transition-colors hover:border-[#091DBD] hover:text-[#091DBD] disabled:opacity-40"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" />
-                      Page 90°
-                    </button>
+                    {enhanced && (
+                      <span className="inline-flex h-6 items-center rounded-full bg-[#029E76]/15 px-2.5 text-[11px] font-bold text-[#016b50]">
+                        Enhanced
+                      </span>
+                    )}
 
                     {pageCount > 1 && (
                       <div className="inline-flex items-center gap-1 rounded-full border border-[#e0e4f8] bg-white p-0.5">
@@ -1043,9 +971,9 @@ export function IdPrintStudioTool({ customerName }: Props) {
                         className="h-9 w-14 rounded-md border border-[#029E76]/40 bg-white object-cover"
                       />
                       <div className="text-xs">
-                        <p className="font-bold text-[#016b50]">Front cropped &amp; ready</p>
+                        <p className="font-bold text-[#016b50]">Front cropped &amp; straightened</p>
                         <p className="text-[11px] text-[#5a5a6a]">
-                          Drag the blue box over the Back side now.
+                          Adjust the 4 corners over the Back side now.
                         </p>
                       </div>
                     </div>
@@ -1062,18 +990,29 @@ export function IdPrintStudioTool({ customerName }: Props) {
                   </div>
                 )}
 
-                {/* 60fps Locked-Ratio Crop Canvas */}
-                <div className="relative h-[54dvh] min-h-[340px] max-h-[600px] w-full bg-[#121521]">
+                {/* Shared 4-Corner Free Perspective Crop Canvas (auto-straightens & locks to mm on crop) */}
+                <div className="relative h-[52dvh] min-h-[340px] max-h-[580px] w-full bg-[#121521]">
                   <CropEditor
-                    key={`${pageSrc.slice(0, 48)}:${presetId}:${dualSide}:${activeSide}:${cropBoxRotated}`}
-                    src={pageSrc}
+                    key={`${pageSrc.slice(0, 48)}:${pageDims?.width ?? 0}x${pageDims?.height ?? 0}`}
+                    src={displayPageSrc ?? pageSrc}
                     initialQuad={cropQuad}
-                    lockedAspectRatio={cropRatio}
-                    rectangular
                     presetLabel={currentCropLabel}
                     onChange={(q) => {
                       liveQuadRef.current = q
                     }}
+                  />
+                </div>
+
+                {/* Shared Scanner Action Bar: Auto · Full · Rotate · Enhance */}
+                <div className="border-t border-[#e8eaf6] bg-[#fafbff] px-3.5 py-2.5">
+                  <CropToolbar
+                    variant="light"
+                    onAutoDetect={() => void handleAutoDetectCrop()}
+                    onFullImage={handleFullImageCrop}
+                    onRotate={() => void handleRotateSourcePage()}
+                    onToggleEnhance={() => void handleToggleEnhance()}
+                    enhanced={enhanced}
+                    disabled={loadingSource || actionBusy || croppingBusy}
                   />
                 </div>
               </div>
@@ -1147,8 +1086,8 @@ export function IdPrintStudioTool({ customerName }: Props) {
                       <p className="text-xs font-bold text-[#141413]">Sides to Crop</p>
                       <span className="text-[11px] font-semibold tabular-nums text-[#5a5a6a]">
                         {dualSide
-                          ? `${activePreset.splitWidthMm} × ${activePreset.splitHeightMm} mm each`
-                          : `${activePreset.singleWidthMm} × ${activePreset.singleHeightMm} mm`}
+                          ? `${shownCropW} × ${shownCropH} mm each`
+                          : `${shownCropW} × ${shownCropH} mm`}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#f4f5fb] p-1">
@@ -1186,7 +1125,7 @@ export function IdPrintStudioTool({ customerName }: Props) {
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-bold text-[#141413]">Copies</p>
                       <span className="text-[11px] font-semibold tabular-nums text-[#5a5a6a]">
-                        35 × 45 mm
+                        {shownCropW} × {shownCropH} mm
                       </span>
                     </div>
                     <div className="grid grid-cols-5 gap-1.5 rounded-full bg-[#f4f5fb] p-1">
@@ -1209,32 +1148,8 @@ export function IdPrintStudioTool({ customerName }: Props) {
                   </div>
                 )}
 
-                {/* Sharp Boost + Black Border + Cut Marks Quick Toggles */}
+                {/* Black Border + Cut Marks Quick Toggles */}
                 <div className="space-y-2.5 border-t border-dashed border-[#dde2f5] pt-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
-                      <Sparkles className="h-3.5 w-3.5 text-[#029E76]" />
-                      Sharp 300 DPI Boost
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={sharpBoost}
-                      aria-label="Sharp 300 DPI Boost"
-                      onClick={() => setSharpBoost((v) => !v)}
-                      className={cn(
-                        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
-                        sharpBoost ? 'bg-[#029E76]' : 'bg-[#d8dcf0]',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform',
-                          sharpBoost ? 'translate-x-6' : 'translate-x-1',
-                        )}
-                      />
-                    </button>
-                  </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
@@ -1459,7 +1374,8 @@ export function IdPrintStudioTool({ customerName }: Props) {
                         {/* Subtle Free Space Indicator Box when remaining open area exists */}
                         {freeSpace && (
                           <div
-                            className="absolute flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#091DBD]/35 bg-[#f0f3ff]/75 px-2 text-center"
+                            data-free-space-box="true"
+                            className="absolute flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg border border-dashed border-[#091DBD]/35 bg-[#f0f3ff]/75 px-2 text-center"
                             style={{
                               left: `${(freeSpace.xMm / paperDims.widthMm) * 100}%`,
                               top: `${(freeSpace.yMm / paperDims.heightMm) * 100}%`,

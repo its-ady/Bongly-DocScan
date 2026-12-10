@@ -10,11 +10,45 @@ interface BackEntry {
 let nextBackId = 1
 const stack: BackEntry[] = []
 let ignorePopCount = 0
+let ignoreResetTimer: ReturnType<typeof setTimeout> | null = null
+let pendingBackSteps = 0
+let backFlushScheduled = false
 let listenerAttached = false
+
+function resetIgnoreSoon() {
+  if (ignoreResetTimer) clearTimeout(ignoreResetTimer)
+  ignoreResetTimer = setTimeout(() => {
+    ignorePopCount = 0
+    ignoreResetTimer = null
+  }, 600)
+}
+
+function scheduleHistoryUnwind() {
+  pendingBackSteps += 1
+  if (backFlushScheduled) return
+  backFlushScheduled = true
+  queueMicrotask(() => {
+    const steps = pendingBackSteps
+    pendingBackSteps = 0
+    backFlushScheduled = false
+    if (steps <= 0) return
+    ignorePopCount += 1
+    resetIgnoreSoon()
+    try {
+      window.history.go(-steps)
+    } catch {
+      ignorePopCount = Math.max(0, ignorePopCount - 1)
+    }
+  })
+}
 
 function handlePopState() {
   if (ignorePopCount > 0) {
     ignorePopCount -= 1
+    if (ignorePopCount === 0 && ignoreResetTimer) {
+      clearTimeout(ignoreResetTimer)
+      ignoreResetTimer = null
+    }
     return
   }
   const top = stack.pop()
@@ -66,12 +100,7 @@ export function useBackButton(active: boolean, onBack: () => void) {
       const idx = stack.findIndex((item) => item.id === id)
       if (idx !== -1) {
         stack.splice(idx, 1)
-        ignorePopCount += 1
-        try {
-          window.history.back()
-        } catch {
-          ignorePopCount = Math.max(0, ignorePopCount - 1)
-        }
+        scheduleHistoryUnwind()
       }
     }
   }, [active])

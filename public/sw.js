@@ -1,4 +1,4 @@
-const CACHE = 'bongly-docscan-v35'
+const CACHE = 'bongly-docscan-v39'
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',

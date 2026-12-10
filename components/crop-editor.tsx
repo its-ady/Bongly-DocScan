@@ -2,6 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Point, Quad } from '@/lib/image-utils'
+import {
+  computeDraggedQuad,
+  computeHandleHitSizing,
+  EDGE_CORNERS,
+  isConvexQuad,
+  type CropCorner as Corner,
+  type CropEdge as Edge,
+  type CropHandle as Handle,
+} from '@/lib/crop-quad-math'
 
 interface Props {
   src: string
@@ -15,17 +24,6 @@ interface Props {
   presetLabel?: string
 }
 
-type Corner = 'tl' | 'tr' | 'br' | 'bl'
-type Edge = 'top' | 'right' | 'bottom' | 'left'
-type Handle = Corner | Edge | 'move'
-
-const EDGE_CORNERS: Record<Edge, [Corner, Corner]> = {
-  top: ['tl', 'tr'],
-  right: ['tr', 'br'],
-  bottom: ['br', 'bl'],
-  left: ['bl', 'tl'],
-}
-
 const CORNER_CURSORS: Record<Corner, string> = {
   tl: 'nwse-resize',
   br: 'nwse-resize',
@@ -33,8 +31,6 @@ const CORNER_CURSORS: Record<Corner, string> = {
   bl: 'nesw-resize',
 }
 
-const HANDLE_HIT = 42 // generous touch hit target for mobile thumbs
-const MIN_BOX_SIZE = 32 // minimum natural-pixel width/height
 const LOUPE_CACHE_MAX_SIDE = 1200
 
 function lerpPoint(a: Point, b: Point, t: number): Point {
@@ -42,22 +38,6 @@ function lerpPoint(a: Point, b: Point, t: number): Point {
     x: a.x + (b.x - a.x) * t,
     y: a.y + (b.y - a.y) * t,
   }
-}
-
-function isConvexQuad(q: Quad): boolean {
-  const pts = [q.tl, q.tr, q.br, q.bl]
-  let sign = 0
-  for (let i = 0; i < 4; i++) {
-    const a = pts[i]
-    const b = pts[(i + 1) % 4]
-    const c = pts[(i + 2) % 4]
-    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
-    if (Math.abs(cross) < 1e-3) return false
-    const s = cross > 0 ? 1 : -1
-    if (sign === 0) sign = s
-    else if (sign !== s) return false
-  }
-  return true
 }
 
 function unitVec(from: Point, to: Point): Point {
@@ -88,8 +68,10 @@ export function CropEditor({
     ch: 1,
     ready: false,
   })
+  const layoutRef = useRef(layout)
   const [quad, setQuad] = useState<Quad>(initialQuad)
   const quadRef = useRef<Quad>(initialQuad)
+  const onChangeRef = useRef(onChange)
   const [prevInitialQuad, setPrevInitialQuad] = useState<Quad>(initialQuad)
   if (prevInitialQuad !== initialQuad) {
     setPrevInitialQuad(initialQuad)
@@ -100,14 +82,24 @@ export function CropEditor({
     quadRef.current = quad
   }, [quad])
 
+  useEffect(() => {
+    layoutRef.current = layout
+  }, [layout])
+
+  useEffect(() => {
+    onChangeRef.current = onChange
+  }, [onChange])
+
   const drag = useRef<{
     handle: Handle
+    pointerId: number
     startX: number
     startY: number
     startQuad: Quad
   } | null>(null)
   const pendingPointerRef = useRef<{ x: number; y: number } | null>(null)
   const rafRef = useRef<number | null>(null)
+  const windowCleanupRef = useRef<(() => void) | null>(null)
   const loupeCanvasRef = useRef<HTMLCanvasElement>(null)
   const [activeHandle, setActiveHandle] = useState<Handle | null>(null)
 
@@ -197,9 +189,11 @@ export function CropEditor({
     }
   }, [buildLoupeCache, measure, src])
 
-  // Clean up any scheduled RAF and offscreen loupe cache on unmount
+  // Clean up any scheduled RAF, window drag listeners, and offscreen loupe cache on unmount
   useEffect(() => {
     return () => {
+      windowCleanupRef.current?.()
+      windowCleanupRef.current = null
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
       if (loupeCacheRef.current) {
         loupeCacheRef.current.canvas.width = 0
@@ -214,196 +208,29 @@ export function CropEditor({
     y: layout.offsetY + p.y * layout.scale,
   })
 
-  const clampX = (x: number, min = 0, max = layout.natW) =>
-    Math.min(Math.max(min, x), max)
+  const computeDragQuad = useCallback(
+    (clientX: number, clientY: number): Quad | null => {
+      const d = drag.current
+      const lay = layoutRef.current
+      if (!d || !lay.ready) return null
+      const dxNat = (clientX - d.startX) / lay.scale
+      const dyNat = (clientY - d.startY) / lay.scale
+      return computeDraggedQuad({
+        handle: d.handle,
+        startQuad: d.startQuad,
+        currentQuad: quadRef.current,
+        dxNat,
+        dyNat,
+        natW: lay.natW,
+        natH: lay.natH,
+        lockedAspectRatio,
+        rectangular,
+      })
+    },
+    [lockedAspectRatio, rectangular],
+  )
 
-  const clampY = (y: number, min = 0, max = layout.natH) =>
-    Math.min(Math.max(min, y), max)
-
-  const rectQuad = (left: number, top: number, width: number, height: number): Quad => ({
-    tl: { x: left, y: top },
-    tr: { x: left + width, y: top },
-    br: { x: left + width, y: top + height },
-    bl: { x: left, y: top + height },
-  })
-
-  const computeDragQuad = (clientX: number, clientY: number): Quad | null => {
-    const d = drag.current
-    if (!d || !layout.ready) return null
-    const dxNat = (clientX - d.startX) / layout.scale
-    const dyNat = (clientY - d.startY) / layout.scale
-    const s = d.startQuad
-    const current = quadRef.current
-
-    if (d.handle === 'move') {
-      const minX = Math.min(s.tl.x, s.tr.x, s.br.x, s.bl.x)
-      const maxX = Math.max(s.tl.x, s.tr.x, s.br.x, s.bl.x)
-      const minY = Math.min(s.tl.y, s.tr.y, s.br.y, s.bl.y)
-      const maxY = Math.max(s.tl.y, s.tr.y, s.br.y, s.bl.y)
-      const clampedDx = Math.min(Math.max(dxNat, -minX), layout.natW - maxX)
-      const clampedDy = Math.min(Math.max(dyNat, -minY), layout.natH - maxY)
-      return {
-        tl: { x: s.tl.x + clampedDx, y: s.tl.y + clampedDy },
-        tr: { x: s.tr.x + clampedDx, y: s.tr.y + clampedDy },
-        br: { x: s.br.x + clampedDx, y: s.br.y + clampedDy },
-        bl: { x: s.bl.x + clampedDx, y: s.bl.y + clampedDy },
-      }
-    }
-
-    if (d.handle in EDGE_CORNERS) {
-      const edge = d.handle as Edge
-      if (lockedAspectRatio) {
-        const left = Math.min(s.tl.x, s.bl.x)
-        const right = Math.max(s.tr.x, s.br.x)
-        const top = Math.min(s.tl.y, s.tr.y)
-        const bottom = Math.max(s.bl.y, s.br.y)
-        const cx = (left + right) / 2
-        const cy = (top + bottom) / 2
-        const minW = Math.min(layout.natW, Math.max(MIN_BOX_SIZE, MIN_BOX_SIZE * lockedAspectRatio))
-        const minH = minW / lockedAspectRatio
-
-        if (edge === 'left' || edge === 'right') {
-          const anchorX = edge === 'left' ? right : left
-          const maxW = Math.min(
-            edge === 'left' ? anchorX : layout.natW - anchorX,
-            layout.natH * lockedAspectRatio,
-          )
-          const rawW = edge === 'left' ? right - (left + dxNat) : right + dxNat - left
-          const w = Math.min(maxW, Math.max(Math.min(minW, maxW), rawW))
-          const h = w / lockedAspectRatio
-          const newLeft = edge === 'left' ? anchorX - w : anchorX
-          const newTop = Math.min(Math.max(0, cy - h / 2), layout.natH - h)
-          return rectQuad(newLeft, newTop, w, h)
-        } else {
-          const anchorY = edge === 'top' ? bottom : top
-          const maxH = Math.min(
-            edge === 'top' ? anchorY : layout.natH - anchorY,
-            layout.natW / lockedAspectRatio,
-          )
-          const rawH = edge === 'top' ? bottom - (top + dyNat) : bottom + dyNat - top
-          const h = Math.min(maxH, Math.max(Math.min(minH, maxH), rawH))
-          const w = h * lockedAspectRatio
-          const newTop = edge === 'top' ? anchorY - h : anchorY
-          const newLeft = Math.min(Math.max(0, cx - w / 2), layout.natW - w)
-          return rectQuad(newLeft, newTop, w, h)
-        }
-      }
-
-      // STRICT SINGLE-AXIS EDGE DRAG
-      if (edge === 'left') {
-        const maxLeftTl = Math.max(0, s.tr.x - MIN_BOX_SIZE)
-        const maxLeftBl = Math.max(0, s.br.x - MIN_BOX_SIZE)
-        const clampedDx = Math.min(
-          Math.max(dxNat, -Math.min(s.tl.x, s.bl.x)),
-          Math.min(maxLeftTl - s.tl.x, maxLeftBl - s.bl.x),
-        )
-        const candidate: Quad = {
-          ...s,
-          tl: { x: clampX(s.tl.x + clampedDx, 0, maxLeftTl), y: s.tl.y },
-          bl: { x: clampX(s.bl.x + clampedDx, 0, maxLeftBl), y: s.bl.y },
-        }
-        return isConvexQuad(candidate) ? candidate : current
-      }
-      if (edge === 'right') {
-        const minRightTr = Math.min(layout.natW, s.tl.x + MIN_BOX_SIZE)
-        const minRightBr = Math.min(layout.natW, s.bl.x + MIN_BOX_SIZE)
-        const clampedDx = Math.max(
-          Math.min(dxNat, layout.natW - Math.max(s.tr.x, s.br.x)),
-          Math.max(minRightTr - s.tr.x, minRightBr - s.br.x),
-        )
-        const candidate: Quad = {
-          ...s,
-          tr: { x: clampX(s.tr.x + clampedDx, minRightTr, layout.natW), y: s.tr.y },
-          br: { x: clampX(s.br.x + clampedDx, minRightBr, layout.natW), y: s.br.y },
-        }
-        return isConvexQuad(candidate) ? candidate : current
-      }
-      if (edge === 'top') {
-        const maxTopTl = Math.max(0, s.bl.y - MIN_BOX_SIZE)
-        const maxTopTr = Math.max(0, s.br.y - MIN_BOX_SIZE)
-        const clampedDy = Math.min(
-          Math.max(dyNat, -Math.min(s.tl.y, s.tr.y)),
-          Math.min(maxTopTl - s.tl.y, maxTopTr - s.tr.y),
-        )
-        const candidate: Quad = {
-          ...s,
-          tl: { x: s.tl.x, y: clampY(s.tl.y + clampedDy, 0, maxTopTl) },
-          tr: { x: s.tr.x, y: clampY(s.tr.y + clampedDy, 0, maxTopTr) },
-        }
-        return isConvexQuad(candidate) ? candidate : current
-      }
-      const minBotBl = Math.min(layout.natH, s.tl.y + MIN_BOX_SIZE)
-      const minBotBr = Math.min(layout.natH, s.tr.y + MIN_BOX_SIZE)
-      const clampedDy = Math.max(
-        Math.min(dyNat, layout.natH - Math.max(s.bl.y, s.br.y)),
-        Math.max(minBotBl - s.bl.y, minBotBr - s.br.y),
-      )
-      const candidate: Quad = {
-        ...s,
-        bl: { x: s.bl.x, y: clampY(s.bl.y + clampedDy, minBotBl, layout.natH) },
-        br: { x: s.br.x, y: clampY(s.br.y + clampedDy, minBotBr, layout.natH) },
-      }
-      return isConvexQuad(candidate) ? candidate : current
-    }
-
-    const corner = d.handle as Corner
-    if (lockedAspectRatio) {
-      const opposite = { tl: 'br', tr: 'bl', br: 'tl', bl: 'tr' }[corner] as Corner
-      const anchor = s[opposite]
-      const dirX = corner === 'tr' || corner === 'br' ? 1 : -1
-      const dirY = corner === 'bl' || corner === 'br' ? 1 : -1
-
-      const maxW = dirX > 0 ? layout.natW - anchor.x : anchor.x
-      const maxH = dirY > 0 ? layout.natH - anchor.y : anchor.y
-      const maxBoxW = Math.min(maxW, maxH * lockedAspectRatio)
-      const minBoxW = Math.min(maxBoxW, Math.max(MIN_BOX_SIZE, MIN_BOX_SIZE * lockedAspectRatio))
-
-      const pointerX = s[corner].x + dxNat
-      const pointerY = s[corner].y + dyNat
-      const rawW = (pointerX - anchor.x) * dirX
-      const rawH = (pointerY - anchor.y) * dirY
-      const desiredW = Math.max(rawW, rawH * lockedAspectRatio)
-      const w = Math.min(maxBoxW, Math.max(minBoxW, desiredW))
-      const h = w / lockedAspectRatio
-
-      const newLeft = dirX > 0 ? anchor.x : anchor.x - w
-      const newTop = dirY > 0 ? anchor.y : anchor.y - h
-      return rectQuad(newLeft, newTop, w, h)
-    }
-
-    if (rectangular) {
-      const left = Math.min(s.tl.x, s.bl.x)
-      const right = Math.max(s.tr.x, s.br.x)
-      const top = Math.min(s.tl.y, s.tr.y)
-      const bottom = Math.max(s.bl.y, s.br.y)
-
-      let nextLeft = left
-      let nextRight = right
-      let nextTop = top
-      let nextBottom = bottom
-
-      if (corner === 'tl' || corner === 'bl') {
-        nextLeft = clampX(left + dxNat, 0, Math.max(0, right - MIN_BOX_SIZE))
-      } else {
-        nextRight = clampX(right + dxNat, Math.min(layout.natW, left + MIN_BOX_SIZE), layout.natW)
-      }
-      if (corner === 'tl' || corner === 'tr') {
-        nextTop = clampY(top + dyNat, 0, Math.max(0, bottom - MIN_BOX_SIZE))
-      } else {
-        nextBottom = clampY(bottom + dyNat, Math.min(layout.natH, top + MIN_BOX_SIZE), layout.natH)
-      }
-      return rectQuad(nextLeft, nextTop, nextRight - nextLeft, nextBottom - nextTop)
-    }
-
-    const moved = {
-      x: clampX(s[corner].x + dxNat),
-      y: clampY(s[corner].y + dyNat),
-    }
-    const candidate: Quad = { ...s, [corner]: moved }
-    return isConvexQuad(candidate) ? candidate : current
-  }
-
-  const flushPendingDrag = () => {
+  const flushPendingDrag = useCallback(() => {
     rafRef.current = null
     const pt = pendingPointerRef.current
     if (!pt || !drag.current) return
@@ -412,46 +239,102 @@ export function CropEditor({
     if (!next) return
     quadRef.current = next
     setQuad(next)
-    onChange(next)
-  }
+    onChangeRef.current(next)
+  }, [computeDragQuad])
+
+  const finishDrag = useCallback(
+    (pointerId?: number) => {
+      const active = drag.current
+      if (!active) return
+      if (pointerId !== undefined && active.pointerId !== pointerId) return
+
+      windowCleanupRef.current?.()
+      windowCleanupRef.current = null
+
+      try {
+        if (containerRef.current?.hasPointerCapture?.(active.pointerId)) {
+          containerRef.current.releasePointerCapture(active.pointerId)
+        }
+      } catch {
+        // Ignore release errors when pointer capture was already dropped
+      }
+
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      if (pendingPointerRef.current) {
+        const next = computeDragQuad(pendingPointerRef.current.x, pendingPointerRef.current.y)
+        if (next) {
+          quadRef.current = next
+          setQuad(next)
+          onChangeRef.current(next)
+        }
+      }
+      pendingPointerRef.current = null
+      drag.current = null
+      setActiveHandle(null)
+    },
+    [computeDragQuad],
+  )
+
+  const queuePointerMove = useCallback(
+    (clientX: number, clientY: number, pointerId: number) => {
+      const active = drag.current
+      if (!active || active.pointerId !== pointerId || !layoutRef.current.ready) return
+      pendingPointerRef.current = { x: clientX, y: clientY }
+      if (rafRef.current === null) {
+        rafRef.current = requestAnimationFrame(flushPendingDrag)
+      }
+    },
+    [flushPendingDrag],
+  )
 
   const startDrag = (handle: Handle, e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return
     e.preventDefault()
     e.stopPropagation()
-    ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+
+    windowCleanupRef.current?.()
+    windowCleanupRef.current = null
+
+    try {
+      containerRef.current?.setPointerCapture?.(e.pointerId)
+    } catch {
+      // Fall back cleanly to window listeners when pointer capture is unavailable
+    }
+
     drag.current = {
       handle,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       startQuad: quadRef.current,
     }
     setActiveHandle(handle)
+
+    const onWinMove = (ev: PointerEvent) => {
+      queuePointerMove(ev.clientX, ev.clientY, ev.pointerId)
+    }
+    const onWinUp = (ev: PointerEvent) => {
+      finishDrag(ev.pointerId)
+    }
+    window.addEventListener('pointermove', onWinMove, { passive: true })
+    window.addEventListener('pointerup', onWinUp, { passive: true })
+    window.addEventListener('pointercancel', onWinUp, { passive: true })
+    windowCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onWinMove)
+      window.removeEventListener('pointerup', onWinUp)
+      window.removeEventListener('pointercancel', onWinUp)
+    }
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!drag.current || !layout.ready) return
-    pendingPointerRef.current = { x: e.clientX, y: e.clientY }
-    if (rafRef.current === null) {
-      rafRef.current = requestAnimationFrame(flushPendingDrag)
-    }
+    queuePointerMove(e.clientX, e.clientY, e.pointerId)
   }
 
-  const onPointerUp = () => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = null
-    }
-    if (pendingPointerRef.current && drag.current) {
-      const next = computeDragQuad(pendingPointerRef.current.x, pendingPointerRef.current.y)
-      if (next) {
-        quadRef.current = next
-        setQuad(next)
-        onChange(next)
-      }
-    }
-    pendingPointerRef.current = null
-    drag.current = null
-    setActiveHandle(null)
+  const onPointerUp = (e: React.PointerEvent) => {
+    finishDrag(e.pointerId)
   }
 
   // Draw live 2.6× circular magnifier loupe from compact pre-decoded canvas (sub-millisecond).
@@ -524,6 +407,8 @@ export function CropEditor({
   }
   const polyPoints = `${dPts.tl.x},${dPts.tl.y} ${dPts.tr.x},${dPts.tr.y} ${dPts.br.x},${dPts.br.y} ${dPts.bl.x},${dPts.bl.y}`
   const scrimPath = `M 0 0 H ${layout.cw} V ${layout.ch} H 0 Z M ${dPts.tl.x} ${dPts.tl.y} L ${dPts.tr.x} ${dPts.tr.y} L ${dPts.br.x} ${dPts.br.y} L ${dPts.bl.x} ${dPts.bl.y} Z`
+  const { cornerHit, edgeThickness } = computeHandleHitSizing(dPts)
+  const compactCorners = cornerHit <= 26
 
   const valid = isConvexQuad(quad)
   const strokeColor = !valid ? '#DB7532' : activeHandle ? '#029E76' : '#FFFFFF'
@@ -541,7 +426,7 @@ export function CropEditor({
     }),
   ]
 
-  const bracketLen = 18
+  const bracketLen = compactCorners ? 13 : 18
   const cornerBrackets: Record<Corner, string> = (() => {
     const makeBracket = (c: Point, n1: Point, n2: Point) => {
       const u1 = unitVec(c, n1)
@@ -574,7 +459,8 @@ export function CropEditor({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full touch-none select-none overflow-hidden bg-[#0e1018]"
+      data-crop-editor="true"
+      className="relative isolate h-full w-full touch-none select-none overflow-hidden bg-[#0e1018]"
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
@@ -660,92 +546,97 @@ export function CropEditor({
             ))}
           </svg>
 
-          {/* Interactive hit layer: Interior Move < Full-Length Edge Lines */}
-          <svg className="absolute inset-0 h-full w-full" style={{ touchAction: 'none' }}>
+          {/* Interactive interior move polygon (sits beneath edge strips & corners) */}
+          <svg
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            style={{ touchAction: 'none' }}
+          >
             <polygon
+              data-crop-handle="move"
               points={polyPoints}
-              fill="transparent"
-              className="cursor-move"
+              fill="rgba(0,0,0,0.001)"
+              pointerEvents="fill"
+              style={{ cursor: 'move', touchAction: 'none' }}
               onPointerDown={(e) => startDrag('move', e)}
             />
-            {(Object.keys(EDGE_CORNERS) as Edge[]).map((edge) => {
-              const [c1, c2] = EDGE_CORNERS[edge]
-              const horizontal = edge === 'top' || edge === 'bottom'
-              return (
-                <line
-                  key={edge}
-                  x1={dPts[c1].x}
-                  y1={dPts[c1].y}
-                  x2={dPts[c2].x}
-                  y2={dPts[c2].y}
-                  stroke="transparent"
-                  strokeWidth={26}
-                  style={{ cursor: horizontal ? 'ns-resize' : 'ew-resize' }}
-                  onPointerDown={(e) => startDrag(edge, e)}
-                />
-              )
-            })}
           </svg>
 
-          {/* Hardware-accelerated centered edge pill handles */}
+          {/* Full-length rotated HTML edge hit strips + centered pill handles */}
           {(Object.keys(EDGE_CORNERS) as Edge[]).map((edge) => {
             const [c1, c2] = EDGE_CORNERS[edge]
-            const midX = (dPts[c1].x + dPts[c2].x) / 2 - HANDLE_HIT / 2
-            const midY = (dPts[c1].y + dPts[c2].y) / 2 - HANDLE_HIT / 2
+            const p1 = dPts[c1]
+            const p2 = dPts[c2]
+            const dx = p2.x - p1.x
+            const dy = p2.y - p1.y
+            const edgeLen = Math.hypot(dx, dy)
+            const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI
+            const midX = (p1.x + p2.x) / 2
+            const midY = (p1.y + p2.y) / 2
+            const stripLen = Math.max(24, edgeLen - cornerHit * 0.65)
+            const pillLen = Math.min(30, Math.max(18, Math.round(stripLen * 0.55)))
             const horizontal = edge === 'top' || edge === 'bottom'
             const isActive = activeHandle === edge
+
             return (
               <div
                 key={edge}
-                className="absolute left-0 top-0 flex touch-none items-center justify-center will-change-transform"
+                data-crop-handle={edge}
+                className="absolute left-0 top-0 z-10 flex touch-none items-center justify-center will-change-transform"
                 style={{
-                  transform: `translate3d(${midX}px, ${midY}px, 0)`,
-                  height: HANDLE_HIT,
-                  width: HANDLE_HIT,
+                  width: stripLen,
+                  height: edgeThickness,
+                  transform: `translate3d(${midX - stripLen / 2}px, ${midY - edgeThickness / 2}px, 0) rotate(${angleDeg}deg)`,
                   cursor: horizontal ? 'ns-resize' : 'ew-resize',
+                  touchAction: 'none',
                 }}
                 onPointerDown={(e) => startDrag(edge, e)}
               >
                 <span
-                  className={`rounded-full border-2 shadow-md transition-transform ${
+                  className={`pointer-events-none rounded-full border-2 shadow-md transition-transform ${
                     isActive
                       ? 'scale-115 border-white bg-[#029E76]'
                       : 'border-[#091DBD] bg-white'
                   }`}
                   style={{
-                    width: horizontal ? 30 : 8,
-                    height: horizontal ? 8 : 30,
+                    width: pillLen,
+                    height: 8,
                   }}
                 />
               </div>
             )
           })}
 
-          {/* Hardware-accelerated corner touch grips */}
+          {/* Hardware-accelerated corner touch grips (dynamically sized for small boxes) */}
           {corners.map((c) => {
             const isActive = activeCorner === c
-            const tx = dPts[c].x - HANDLE_HIT / 2
-            const ty = dPts[c].y - HANDLE_HIT / 2
+            const tx = dPts[c].x - cornerHit / 2
+            const ty = dPts[c].y - cornerHit / 2
             return (
               <div
                 key={c}
-                className="absolute left-0 top-0 flex touch-none items-center justify-center will-change-transform"
+                data-crop-handle={c}
+                className="absolute left-0 top-0 z-20 flex touch-none items-center justify-center will-change-transform"
                 style={{
                   transform: `translate3d(${tx}px, ${ty}px, 0)`,
-                  height: HANDLE_HIT,
-                  width: HANDLE_HIT,
+                  height: cornerHit,
+                  width: cornerHit,
                   cursor: CORNER_CURSORS[c],
+                  touchAction: 'none',
                 }}
                 onPointerDown={(e) => startDrag(c, e)}
               >
                 <span
-                  className={`flex items-center justify-center rounded-full border-2 shadow-[0_2px_10px_rgba(0,0,0,0.5)] transition-transform ${
+                  className={`pointer-events-none flex items-center justify-center rounded-full border-2 shadow-[0_2px_10px_rgba(0,0,0,0.5)] transition-transform ${
                     isActive
-                      ? 'h-7 w-7 scale-110 border-white bg-[#029E76]/95'
-                      : 'h-6 w-6 border-white bg-[#091DBD]/90'
+                      ? compactCorners
+                        ? 'h-6 w-6 scale-110 border-white bg-[#029E76]/95'
+                        : 'h-7 w-7 scale-110 border-white bg-[#029E76]/95'
+                      : compactCorners
+                        ? 'h-5 w-5 border-white bg-[#091DBD]/90'
+                        : 'h-6 w-6 border-white bg-[#091DBD]/90'
                   }`}
                 >
-                  <span className="h-2 w-2 rounded-full bg-white" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
                 </span>
               </div>
             )
@@ -753,7 +644,7 @@ export function CropEditor({
 
           {/* Live size & preset badge */}
           {(activeHandle || presetLabel) && (
-            <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center">
               <span className="rounded-full bg-[#141413]/75 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur">
                 {presetLabel ? `${presetLabel} · ` : ''}
                 {approxW} × {approxH} px
@@ -764,7 +655,7 @@ export function CropEditor({
           {/* Live 2.6× circular magnifier loupe for both corners & edges */}
           {(activeCorner || activeEdge) && (
             <div
-              className={`pointer-events-none absolute top-3 z-20 overflow-hidden rounded-full border-2 border-white shadow-[0_8px_28px_rgba(0,0,0,0.6)] ring-2 ring-[#029E76] ${
+              className={`pointer-events-none absolute top-3 z-30 overflow-hidden rounded-full border-2 border-white shadow-[0_8px_28px_rgba(0,0,0,0.6)] ring-2 ring-[#029E76] ${
                 loupeOnRight ? 'right-3' : 'left-3'
               }`}
               style={{ width: 112, height: 112 }}

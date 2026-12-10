@@ -8,7 +8,7 @@ export interface LoadedImage {
   release: () => void
 }
 
-export const IMAGE_FILE_EXTENSIONS = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i
+const IMAGE_FILE_EXTENSIONS = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i
 
 export function isImageFile(file: File): boolean {
   return file.type.startsWith('image/') || IMAGE_FILE_EXTENSIONS.test(file.name)
@@ -140,7 +140,7 @@ export function drawToCanvas(
  * Draws an image to exact pixel dimensions using either center-cover (for portraits)
  * or white-padded contain (for signatures so no edge strokes are ever clipped).
  */
-export function drawExactDimensions(
+function drawExactDimensions(
   source: CanvasImageSource,
   srcW: number,
   srcH: number,
@@ -320,6 +320,7 @@ export async function compressImageToTarget(
         return { blob: hit, width: finalW, height: finalH, reachedTarget: true, mimeType }
       }
       if (smallest) return smallest
+      throw new Error('Could not encode image at the requested pixel dimensions.')
     } finally {
       releaseCanvas(canvas)
     }

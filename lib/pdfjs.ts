@@ -1,10 +1,10 @@
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 
 type PdfJsModule = typeof import('pdfjs-dist')
 
 let pdfJsPromise: Promise<PdfJsModule> | null = null
 
-export async function getPdfJs(): Promise<PdfJsModule> {
+async function getPdfJs(): Promise<PdfJsModule> {
   if (!pdfJsPromise) {
     pdfJsPromise = (async () => {
       // Legacy build ensures smooth support across older Android WebViews & browsers.
@@ -44,6 +44,45 @@ export async function closePdf(doc: PDFDocumentProxy | null | undefined): Promis
     }
   } catch {
     // Ignore cleanup failures
+  }
+}
+
+/**
+ * Render a PDF.js page onto a fresh white-backed canvas and clean up PDF.js page resources.
+ * Caller owns the returned canvas and should release it (`canvas.width = 0; canvas.height = 0`).
+ */
+export async function renderPdfPageToCanvas(
+  pdfPage: PDFPageProxy,
+  scale: number,
+  background = '#ffffff',
+): Promise<{ canvas: HTMLCanvasElement; widthPt: number; heightPt: number }> {
+  const baseViewport = pdfPage.getViewport({ scale: 1 })
+  const renderViewport = pdfPage.getViewport({ scale })
+
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.ceil(renderViewport.width))
+  canvas.height = Math.max(1, Math.ceil(renderViewport.height))
+  const ctx = canvas.getContext('2d', { alpha: false })
+  if (!ctx) throw new Error('Could not initialize canvas context.')
+
+  ctx.fillStyle = background
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  try {
+    await pdfPage.render({
+      canvas,
+      canvasContext: ctx,
+      viewport: renderViewport,
+      background,
+    }).promise
+  } finally {
+    pdfPage.cleanup()
+  }
+
+  return {
+    canvas,
+    widthPt: baseViewport.width,
+    heightPt: baseViewport.height,
   }
 }
 

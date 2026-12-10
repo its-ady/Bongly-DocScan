@@ -1,22 +1,17 @@
 import type { DocId, ExportSize } from '@/lib/types'
 
 export interface Translations {
-  tagline: string
   homeSubtitle: string
   customerName: string
-  customerNamePlaceholder: string
   customerNameHint: string
   startSession: string
   footerPrivacy: string
   recentCustomers: string
-  resume: string
   deleteCustomer: string
   deleteCustomerDesc: string
   docsDone: (done: number, total: number) => string
-  customer: string
   editName: string
   saveName: string
-  documents: string
   exportSize: string
   exportAll: string
   settings: string
@@ -37,7 +32,6 @@ export interface Translations {
   downloadPdf: string
   downloadImage: string
   passportSheet: string
-  preview: string
   retake: string
   scan: string
   front: string
@@ -52,7 +46,6 @@ export interface Translations {
   clearDocDesc: string
   cameraError: string
   cameraGuide: string
-  cropGuide: string
   previewGuide: string
   docNames: Record<DocId, string>
   docDescriptions: Record<DocId, string>
@@ -60,22 +53,18 @@ export interface Translations {
 }
 
 export const STRINGS: Translations = {
-  tagline: 'Offline Scanner',
-  homeSubtitle: 'Scan ID cards & Passport Photos to PDF.',
+  homeSubtitle:
+    'Scan IDs & Passport photos, resize PDFs to exact KB, sign & print 300 DPI sheets offline.',
   customerName: 'Customer name',
-  customerNamePlaceholder: 'e.g. Rahul Das',
   customerNameHint: 'Used in file names.',
   startSession: 'Start Session',
   footerPrivacy: '100% offline. Saved on device.',
   recentCustomers: 'Recent Customers',
-  resume: 'Open',
   deleteCustomer: 'Delete customer',
   deleteCustomerDesc: 'Remove this customer and all scans?',
   docsDone: (done, total) => `${done}/${total} done`,
-  customer: 'Customer',
   editName: 'Edit name',
   saveName: 'Save',
-  documents: 'Documents',
   exportSize: 'Max size',
   exportAll: 'Export All',
   settings: 'Settings',
@@ -96,7 +85,6 @@ export const STRINGS: Translations = {
   downloadPdf: 'PDF',
   downloadImage: 'Photo',
   passportSheet: 'Passport Sheet',
-  preview: 'Preview',
   retake: 'Retake',
   scan: 'Scan',
   front: 'Front',
@@ -111,7 +99,6 @@ export const STRINGS: Translations = {
   clearDocDesc: 'Remove scans for this document?',
   cameraError: 'Camera off. Allow access or use Gallery.',
   cameraGuide: 'Fit inside frame',
-  cropGuide: 'Set 4 corners on edges',
   previewGuide: 'Looks good?',
   docNames: {
     aadhaar: 'Aadhaar Card',

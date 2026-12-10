@@ -1,4 +1,5 @@
 import { PDFDocument, rgb } from 'pdf-lib'
+import { dataUrlToUint8Array, toPdfBlob } from '@/lib/file-utils'
 import { compressImage, cropImage, dataUrlToBlob, getImageDimensions } from '@/lib/image-utils'
 import { compressPdf } from '@/lib/pdf-compress'
 import {
@@ -37,12 +38,6 @@ function maxKBFor(size: ExportSize): number | null {
   return maxKBForExportSize(size)
 }
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const buffer = new ArrayBuffer(bytes.byteLength)
-  new Uint8Array(buffer).set(bytes)
-  return buffer
-}
-
 function isPortrait(img: PdfImage): boolean {
   return img.h >= img.w
 }
@@ -63,15 +58,48 @@ function realSizeMM(img: PdfImage, docId: DocId): { w: number; h: number } {
     : { w: longMM, h: shortMM }
 }
 
-function dataUrlToUint8Array(dataUrl: string): Uint8Array {
-  const base64 = dataUrl.split(',')[1] ?? ''
-  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
-}
+/**
+ * Shared PDF target-size fitting loop: rebuilds with progressively tighter per-image
+ * budgets and falls back to `compressPdf` if needed, strictly enforcing the 2 KB ceiling.
+ */
+async function fitPdfWithinBudget(
+  build: (perImageKB: number | null) => Promise<Uint8Array>,
+  exportSize: ExportSize | undefined,
+  initialPerImageKB: number,
+  docLabel: string,
+  maxAttempts = 6,
+): Promise<Blob> {
+  const maxKB = exportSize ? maxKBFor(exportSize) : null
+  if (maxKB === null) {
+    return toPdfBlob(await build(null))
+  }
 
-function toPdfBlob(bytes: Uint8Array): Blob {
-  const buffer = new ArrayBuffer(bytes.byteLength)
-  new Uint8Array(buffer).set(bytes)
-  return new Blob([buffer], { type: 'application/pdf' })
+  const maxBytes = exportByteLimit(exportSize!)!
+  let perImageKB = Math.max(2, initialPerImageKB)
+  let bytes = await build(perImageKB)
+
+  for (let attempt = 0; attempt < maxAttempts && bytes.byteLength > maxBytes; attempt++) {
+    const ratio = Math.sqrt(maxBytes / bytes.byteLength) * 0.96
+    const nextBudget = Math.max(2, Math.floor(perImageKB * ratio))
+    if (nextBudget >= perImageKB) break
+    perImageKB = nextBudget
+    bytes = await build(perImageKB)
+  }
+
+  if (bytes.byteLength > maxBytes) {
+    const buffer = new ArrayBuffer(bytes.byteLength)
+    new Uint8Array(buffer).set(bytes)
+    const fallback = await compressPdf(buffer, {
+      targetBytes: maxKB * 1024,
+      keepText: false,
+    })
+    if (fallback.blob.size <= maxBytes) return fallback.blob
+    throw new Error(
+      `Unable to create ${docLabel} PDF below ${Math.max(1, maxKB - 2)} KB.`,
+    )
+  }
+
+  return toPdfBlob(bytes)
 }
 
 interface BoxMM {
@@ -126,7 +154,7 @@ function computeDocLayoutMM(images: PdfImage[], docId: DocId): BoxMM[] {
  * Build a single document's PDF using pdf-lib (unified PDF engine).
  * Front and Back are placed together cleanly on ONE A4 page.
  */
-export async function buildDocPdf(
+async function buildDocPdf(
   id: DocId,
   data: DocData,
   exportSize: ExportSize,
@@ -169,29 +197,13 @@ export async function buildDocPdf(
     return toPdfBlob(await build(null))
   }
 
-  const maxBytes = exportByteLimit(exportSize)!
-  let perImageKB = Math.max(2, Math.floor(Math.max(2, maxKB - 14) / numSides))
-  let bytes = await build(perImageKB)
-
-  for (let attempt = 0; attempt < 8 && bytes.byteLength > maxBytes; attempt++) {
-    const ratio = Math.sqrt(maxBytes / bytes.byteLength) * 0.96
-    const nextBudget = Math.max(2, Math.floor(perImageKB * ratio))
-    if (nextBudget >= perImageKB) break
-    perImageKB = nextBudget
-    bytes = await build(perImageKB)
-  }
-
-  if (bytes.byteLength > maxBytes) {
-    const fallback = await compressPdf(toArrayBuffer(bytes), {
-      targetBytes: maxKB * 1024,
-      keepText: false,
-    })
-    if (fallback.blob.size <= maxBytes) return fallback.blob
-    throw new Error(
-      `Unable to create ${getDocConfig(id).name} PDF below ${Math.max(1, maxKB - 2)} KB.`,
-    )
-  }
-  return toPdfBlob(bytes)
+  return fitPdfWithinBudget(
+    build,
+    exportSize,
+    Math.floor(Math.max(2, maxKB - 14) / numSides),
+    config.name,
+    8,
+  )
 }
 
 export async function buildOthersPdf(
@@ -202,14 +214,14 @@ export async function buildOthersPdf(
 
   const build = async (perImageKB: number | null): Promise<Uint8Array> => {
     const pdf = await PDFDocument.create()
-    const page = pdf.addPage([595, 842])
+    const page = pdf.addPage([A4_W_PT, A4_H_PT])
 
     for (const image of images) {
       const compressed = await compressImage(image.src, perImageKB, 'image/jpeg')
       const embedded = await pdf.embedJpg(dataUrlToUint8Array(compressed))
       page.drawImage(embedded, {
         x: image.x,
-        y: 842 - image.y - image.h,
+        y: A4_H_PT - image.y - image.h,
         width: image.w,
         height: image.h,
       })
@@ -222,29 +234,13 @@ export async function buildOthersPdf(
     return toPdfBlob(await build(null))
   }
 
-  const maxBytes = exportByteLimit(exportSize)!
-  let perImageKB = Math.max(5, Math.floor((maxKB - 12) / images.length))
-  let bytes = await build(perImageKB)
-
-  for (let attempt = 0; attempt < 6 && bytes.byteLength > maxBytes; attempt++) {
-    const ratio = Math.sqrt(maxBytes / bytes.byteLength) * 0.96
-    const nextBudget = Math.max(2, Math.floor(perImageKB * ratio))
-    if (nextBudget >= perImageKB) break
-    perImageKB = nextBudget
-    bytes = await build(perImageKB)
-  }
-
-  if (bytes.byteLength > maxBytes) {
-    const fallback = await compressPdf(toArrayBuffer(bytes), {
-      targetBytes: maxKB * 1024,
-      keepText: false,
-    })
-    if (fallback.blob.size <= maxBytes) return fallback.blob
-    throw new Error(
-      `Unable to create Others Docs PDF below ${Math.max(1, maxKB - 2)} KB.`,
-    )
-  }
-  return toPdfBlob(bytes)
+  return fitPdfWithinBudget(
+    build,
+    exportSize,
+    Math.max(5, Math.floor((maxKB - 12) / images.length)),
+    'Others Docs',
+    6,
+  )
 }
 
 /**
@@ -312,9 +308,23 @@ export function printPdfBlob(blob: Blob, fallbackFilename: string): Promise<'pri
       }, delayMs)
     }
 
+    const fallbackToDownload = () => {
+      if (finished) return
+      finished = true
+      clearTimeout(loadTimeout)
+      triggerDownload(blob, fallbackFilename)
+      cleanup(1_000)
+      resolve('downloaded')
+    }
+
+    // Safety timeout: iOS Safari & some Android WebViews never fire onload/onerror
+    // for hidden PDF blob iframes, which would otherwise hang the Print button forever.
+    const loadTimeout = setTimeout(fallbackToDownload, 6_000)
+
     iframe.onload = () => {
       if (finished) return
       finished = true
+      clearTimeout(loadTimeout)
       try {
         iframe.contentWindow?.focus()
         iframe.contentWindow?.print()
@@ -327,13 +337,7 @@ export function printPdfBlob(blob: Blob, fallbackFilename: string): Promise<'pri
       }
     }
 
-    iframe.onerror = () => {
-      if (finished) return
-      finished = true
-      triggerDownload(blob, fallbackFilename)
-      cleanup(1_000)
-      resolve('downloaded')
-    }
+    iframe.onerror = fallbackToDownload
 
     document.body.appendChild(iframe)
   })
@@ -478,28 +482,14 @@ export async function exportAllDocs(
 
   for (const config of completed) {
     try {
-      if (config.id === 'image-tools') {
-        const src = docs['image-tools'].front ?? docs['image-tools'].back
-        if (!src) continue
-        const { blob, outputSrc, usedJpegFallback } = await prepareImageToolExport(
-          src,
-          exportSize,
-        )
-        if (usedJpegFallback) {
-          notices.push('PNG exceeds the target size limit — saved as JPG instead.')
-        }
-        built.push({ name: imageFileName(customerName, outputSrc), blob })
-        continue
-      }
-
-      const blob =
-        config.id === 'others'
-          ? await buildOthersPdf(docs.others.images ?? [], exportSize)
-          : await buildDocPdf(config.id, docs[config.id], exportSize)
-      built.push({
-        name: pdfFileName(customerName, config.id),
-        blob,
-      })
+      const { blob, filename, notice } = await buildSingleDocFile(
+        customerName,
+        config.id,
+        docs[config.id],
+        exportSize,
+      )
+      if (notice) notices.push(notice)
+      built.push({ name: filename, blob })
     } catch (error) {
       const name = config.name
       const message = error instanceof Error ? error.message : 'Unknown export error.'
@@ -889,27 +879,11 @@ export async function buildPassportSheetPdf(
     return toPdfBlob(await build(null))
   }
 
-  const maxBytes = exportByteLimit(options!.exportSize!)!
-  let imgKB = Math.max(4, maxKB - 10)
-  let bytes = await build(imgKB)
-
-  for (let attempt = 0; attempt < 6 && bytes.byteLength > maxBytes; attempt++) {
-    const ratio = Math.sqrt(maxBytes / bytes.byteLength) * 0.96
-    const nextBudget = Math.max(2, Math.floor(imgKB * ratio))
-    if (nextBudget >= imgKB) break
-    imgKB = nextBudget
-    bytes = await build(imgKB)
-  }
-
-  if (bytes.byteLength > maxBytes) {
-    const fallback = await compressPdf(toArrayBuffer(bytes), {
-      targetBytes: maxKB * 1024,
-      keepText: false,
-    })
-    if (fallback.blob.size <= maxBytes) return fallback.blob
-    throw new Error(
-      `Unable to create Passport Sheet PDF below ${Math.max(1, maxKB - 2)} KB.`,
-    )
-  }
-  return toPdfBlob(bytes)
+  return fitPdfWithinBudget(
+    build,
+    options?.exportSize,
+    Math.max(4, maxKB - 10),
+    'Passport Sheet',
+    6,
+  )
 }
