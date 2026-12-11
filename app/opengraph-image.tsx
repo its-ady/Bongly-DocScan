@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og'
 
-export const alt = 'Bongly DocScan — Fast Offline Document Scanner & Print Studio'
+export const alt = 'Next DocScan — Scan, Resize & Print Docs Offline'
 export const size = {
   width: 1200,
   height: 630,
@@ -38,11 +38,15 @@ export default function OpenGraphImage() {
               fontWeight: 700,
             }}
           >
-            B
+            N
           </div>
-          <div style={{ display: 'flex', fontSize: 34, fontWeight: 700 }}>
-            <span style={{ color: '#091DBD' }}>Bongly</span>
-            <span style={{ color: '#DB7532', marginLeft: 10 }}>DocScan</span>
+          <div style={{ display: 'flex', fontSize: 34, fontWeight: 700, color: '#141413' }}>
+            <span style={{ color: '#091DBD' }}>N</span>
+            <span>ext</span>
+            <span style={{ color: '#DB7532', marginLeft: 10 }}>D</span>
+            <span>oc</span>
+            <span style={{ color: '#029E76' }}>S</span>
+            <span>can</span>
           </div>
           <div
             style={{
@@ -64,18 +68,18 @@ export default function OpenGraphImage() {
           <div
             style={{
               display: 'flex',
-              flexDirection: 'column',
-              fontSize: 62,
+              fontSize: 64,
               fontWeight: 700,
               lineHeight: 1.12,
               color: '#141413',
             }}
           >
-            <span>Fast ID Scanner &amp; 300 DPI</span>
-            <span style={{ color: '#091DBD' }}>Print Studio</span>
+            <span>Scan,&nbsp;</span>
+            <span style={{ color: '#091DBD' }}>Resize &amp; Print</span>
+            <span>&nbsp;Docs</span>
           </div>
-          <div style={{ fontSize: 27, lineHeight: 1.45, color: '#5a5a6a' }}>
-            Scan Aadhaar, PAN, Voter &amp; Ration cards, resize images/PDFs to exact KB limits, sign PDFs, and print 1:1 millimeter ID sheets — no login required.
+          <div style={{ fontSize: 28, lineHeight: 1.45, color: '#5a5a6a' }}>
+            Scan IDs &amp; Passport photos, resize PDFs to exact KB, sign &amp; print 300 DPI sheets offline.
           </div>
         </div>
 

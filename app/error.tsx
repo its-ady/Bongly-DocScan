@@ -11,7 +11,7 @@ export default function AppError({
   reset: () => void
 }) {
   useEffect(() => {
-    console.error('[Bongly DocScan] Unexpected runtime error:', error)
+    console.error('[Next DocScan] Unexpected runtime error:', error)
   }, [error])
 
   return (

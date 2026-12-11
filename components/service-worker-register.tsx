@@ -22,7 +22,7 @@ export function ServiceWorkerRegister() {
           .then((keys) =>
             Promise.all(
               keys
-                .filter((key) => key.startsWith('bongly-docscan-'))
+                .filter((key) => key.startsWith('next-docscan-') || key.startsWith('bongly-docscan-'))
                 .map((key) => caches.delete(key)),
             ),
           )

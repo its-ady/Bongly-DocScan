@@ -25,34 +25,34 @@ const SITE_URL =
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: 'Bongly DocScan - Fast Document Scanner & Print Studio',
+  title: 'Next DocScan - Scan, Resize & Print Docs Offline',
   description:
-    'Scan Aadhaar, Voter, PAN and Ration cards, resize PDFs/images to exact KB limits, sign PDFs, and print 300 DPI ID sheets. 100% on-device offline PWA.',
+    'Scan IDs & Passport photos, resize PDFs to exact KB, sign & print 300 DPI sheets offline. 100% on-device PWA.',
   keywords:
-    'document scanner, Aadhaar scanner, voter ID scanner, PAN card scanner, ration card scanner, PDF resizer, ID print studio, CSC operator tools, offline scanner',
+    'Next DocScan, document scanner, Aadhaar scanner, voter ID scanner, PAN card scanner, ration card scanner, PDF resizer, ID print studio, CSC operator tools, offline scanner',
   generator: 'Next.js',
   manifest: '/manifest.webmanifest',
   alternates: {
     canonical: '/',
   },
   openGraph: {
-    title: 'Bongly DocScan - Fast Document Scanner & Print Studio',
+    title: 'Next DocScan - Scan, Resize & Print Docs Offline',
     description:
-      'Scan Indian IDs, resize PDFs/images to exact KB limits, sign PDFs, and print 1:1 mm ID sheets. 100% on-device processing.',
+      'Scan IDs & Passport photos, resize PDFs to exact KB, sign & print 300 DPI sheets offline.',
     type: 'website',
     url: '/',
-    siteName: 'Bongly DocScan',
+    siteName: 'Next DocScan',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Bongly DocScan - Fast Document Scanner & Print Studio',
+    title: 'Next DocScan - Scan, Resize & Print Docs Offline',
     description:
-      'Scan Indian IDs, resize PDFs/images to exact KB limits, sign PDFs, and print 300 DPI ID sheets offline.',
+      'Scan IDs & Passport photos, resize PDFs to exact KB, sign & print 300 DPI sheets offline.',
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Bongly DocScan',
+    title: 'Next DocScan',
   },
   icons: {
     icon: '/logo.png',
@@ -75,11 +75,11 @@ export default function RootLayout({
   const structuredData = {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
-    name: 'Bongly DocScan',
+    name: 'Next DocScan',
     applicationCategory: 'UtilityApplication',
     operatingSystem: 'Web, Android, iOS',
     description:
-      'Fast client-side document scanner for Aadhaar, Voter, PAN and Ration cards. Export clean A4 PDFs with 100% on-device processing.',
+      'Scan IDs & Passport photos, resize PDFs to exact KB, sign & print 300 DPI sheets offline.',
     offers: {
       '@type': 'Offer',
       price: '0',

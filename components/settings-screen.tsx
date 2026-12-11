@@ -150,7 +150,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   type="button"
                   onClick={async () => {
                     const ok = await installPwa()
-                    if (ok) toast.success('Bongly DocScan installed!')
+                    if (ok) toast.success('Next DocScan installed!')
                   }}
                   className="mt-3.5 h-10 rounded-full bg-[#029E76] px-5 text-xs font-semibold text-white hover:bg-[#028765]"
                 >

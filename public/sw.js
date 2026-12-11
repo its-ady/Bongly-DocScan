@@ -1,4 +1,4 @@
-const CACHE = 'bongly-docscan-v39'
+const CACHE = 'next-docscan-v41'
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -30,7 +30,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith('bongly-docscan-') && key !== CACHE)
+            .filter(
+              (key) =>
+                (key.startsWith('next-docscan-') || key.startsWith('bongly-docscan-')) &&
+                key !== CACHE,
+            )
             .map((key) => caches.delete(key)),
         ),
       )

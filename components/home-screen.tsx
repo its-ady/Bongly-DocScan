@@ -14,6 +14,7 @@ import {
   UserSquare2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { BrandWordmark } from '@/components/brand-wordmark'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { FolderTabHeader } from '@/components/ui/folder-tab'
@@ -78,16 +79,13 @@ export function HomeScreen({
           <div className="flex items-center gap-2.5">
             <Image
               src="/logo.png"
-              alt="Bongly DocScan logo"
+              alt="Next DocScan logo"
               width={40}
               height={40}
               priority
-              className="h-9 w-9 rounded-xl border border-[#e0e4f8] bg-white object-contain shadow-xs"
+              className="h-9 w-9 rounded-xl object-cover shadow-xs"
             />
-            <span className="text-base font-bold tracking-tight sm:text-lg">
-              <span className="text-[#091DBD]">Bongly</span>{' '}
-              <span className="text-[#DB7532]">DocScan</span>
-            </span>
+            <BrandWordmark className="text-base sm:text-lg" />
           </div>
 
           <div className="flex items-center gap-2">
@@ -96,7 +94,7 @@ export function HomeScreen({
                 type="button"
                 onClick={async () => {
                   const ok = await installPwa()
-                  if (ok) toast.success('Bongly DocScan installed!')
+                  if (ok) toast.success('Next DocScan installed!')
                 }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#029E76]/30 bg-[#029E76]/10 px-3.5 py-1.5 text-xs font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
               >
@@ -414,10 +412,7 @@ export function HomeScreen({
       {/* Clean Minimal Footer */}
       <footer className="border-t border-[#e8eaf6] bg-white">
         <div className="mx-auto flex w-full max-w-5xl flex-col items-center justify-between gap-2 px-4 py-4 text-center sm:flex-row sm:px-6">
-          <span className="text-xs font-bold">
-            <span className="text-[#091DBD]">Bongly</span>{' '}
-            <span className="text-[#DB7532]">DocScan</span>
-          </span>
+          <BrandWordmark className="text-xs" />
           <p className="text-xs text-[#5a5a6a]">{t.footerPrivacy}</p>
         </div>
       </footer>
