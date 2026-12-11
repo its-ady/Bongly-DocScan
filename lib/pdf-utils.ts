@@ -1,4 +1,5 @@
 import { PDFDocument, rgb } from 'pdf-lib'
+import { computeDocLayoutMM } from '@/lib/doc-layout-math'
 import { dataUrlToUint8Array, toPdfBlob } from '@/lib/file-utils'
 import { compressImage, cropImage, dataUrlToBlob, getImageDimensions } from '@/lib/image-utils'
 import { compressPdf } from '@/lib/pdf-compress'
@@ -18,44 +19,11 @@ import {
 type PdfImage = { src: string; w: number; h: number }
 
 const MM_TO_PT = 72 / 25.4
-const A4_W_MM = 210
-const A4_H_MM = 297
 const A4_W_PT = 595.28
 const A4_H_PT = 841.89
 
-// Layout constants (mm)
-const TOP_MARGIN_MM = 35
-const SIDE_MARGIN_MM = 12
-const CARD_GAP_MM = 10
-
-// Real-world card sizes (mm). Ration cards are sized larger for readability.
-const STD_LONG = 85.6 // Aadhaar / PAN / new voter: 85.6 x 54 (ratio ~1.585)
-const OLD_LONG = 90 // old voter: 90 x 70 (ratio ~1.286)
-const RATION_LONG = 128 // digital / paper ration cards
-const RATIO_THRESHOLD = 1.43
-
 function maxKBFor(size: ExportSize): number | null {
   return maxKBForExportSize(size)
-}
-
-function isPortrait(img: PdfImage): boolean {
-  return img.h >= img.w
-}
-
-function realSizeMM(img: PdfImage, docId: DocId): { w: number; h: number } {
-  const longPx = Math.max(img.w, img.h)
-  const shortPx = Math.max(1, Math.min(img.w, img.h))
-  const ratio = longPx / shortPx
-  const longMM =
-    docId === 'ration'
-      ? RATION_LONG
-      : ratio >= RATIO_THRESHOLD
-        ? STD_LONG
-        : OLD_LONG
-  const shortMM = longMM / ratio
-  return isPortrait(img)
-    ? { w: shortMM, h: longMM }
-    : { w: longMM, h: shortMM }
 }
 
 /**
@@ -100,54 +68,6 @@ async function fitPdfWithinBudget(
   }
 
   return toPdfBlob(bytes)
-}
-
-interface BoxMM {
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
-function computeDocLayoutMM(images: PdfImage[], docId: DocId): BoxMM[] {
-  if (images.length === 1) {
-    const s = realSizeMM(images[0], docId)
-    return [{ x: (A4_W_MM - s.w) / 2, y: TOP_MARGIN_MM, w: s.w, h: s.h }]
-  }
-
-  const [a, b] = images
-  const sA = realSizeMM(a, docId)
-  const sB = realSizeMM(b, docId)
-  const maxContentW = A4_W_MM - SIDE_MARGIN_MM * 2
-  const maxContentH = A4_H_MM - TOP_MARGIN_MM - 20
-
-  // Place side-by-side only when BOTH sides are portrait and fit cleanly within margins.
-  const canPlaceSideBySide =
-    isPortrait(a) && isPortrait(b) && sA.w + CARD_GAP_MM + sB.w <= maxContentW
-
-  if (canPlaceSideBySide) {
-    const totalW = sA.w + CARD_GAP_MM + sB.w
-    const startX = (A4_W_MM - totalW) / 2
-    return [
-      { x: startX, y: TOP_MARGIN_MM, w: sA.w, h: sA.h },
-      { x: startX + sA.w + CARD_GAP_MM, y: TOP_MARGIN_MM, w: sB.w, h: sB.h },
-    ]
-  }
-
-  // Otherwise stack top-to-bottom (handles landscape, mixed orientation, and larger ration cards).
-  const totalH = sA.h + CARD_GAP_MM + sB.h
-  const scale = totalH > maxContentH ? maxContentH / totalH : 1
-  const wA = sA.w * scale
-  const hA = sA.h * scale
-  const wB = sB.w * scale
-  const hB = sB.h * scale
-  const yA = TOP_MARGIN_MM
-  const yB = yA + hA + CARD_GAP_MM * scale
-
-  return [
-    { x: (A4_W_MM - wA) / 2, y: yA, w: wA, h: hA },
-    { x: (A4_W_MM - wB) / 2, y: yB, w: wB, h: hB },
-  ]
 }
 
 /**

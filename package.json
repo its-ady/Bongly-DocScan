@@ -14,10 +14,10 @@
   "private": true,
   "scripts": {
     "predev": "node scripts/copy-pdf-worker.mjs",
-    "dev": "next dev",
+    "dev": "next dev -H 0.0.0.0 -p 3000",
     "prebuild": "node scripts/copy-pdf-worker.mjs",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "eslint ."
   },
   "dependencies": {

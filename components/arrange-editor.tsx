@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
+  Crop,
   Trash2,
   WandSparkles,
   X,
@@ -14,6 +15,8 @@ import {
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ToolCropModal } from '@/components/tools/tool-crop-modal'
+import { clampNumber, readFileAsDataUrl } from '@/lib/file-utils'
 import { rotateImage90 } from '@/lib/image-utils'
 import { buildOthersPdf, pdfFileName, printPdfBlob } from '@/lib/pdf-utils'
 import { useSession } from '@/lib/session-store'
@@ -58,6 +61,12 @@ export function ArrangeEditor({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [rotating, setRotating] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [cropItemId, setCropItemId] = useState<string | null>(null)
+  const handleCloseCrop = useCallback(() => setCropItemId(null), [])
+
+  const cropTarget = cropItemId
+    ? (images.find((item) => item.id === cropItemId) ?? null)
+    : null
 
   const activeSelected =
     selected && images.some((item) => item.id === selected)
@@ -175,6 +184,54 @@ export function ArrangeEditor({
     }
   }
 
+  const handleCropConfirm = async ({
+    file,
+    width,
+    height,
+  }: {
+    file: File
+    width: number
+    height: number
+  }) => {
+    if (!cropItemId) return
+    try {
+      const croppedSrc = await readFileAsDataUrl(file)
+      const ratio = Math.max(1, width) / Math.max(1, height)
+      const next = latestImagesRef.current.map((item) => {
+        if (item.id !== cropItemId) return item
+        const cx = item.x + item.w / 2
+        const cy = item.y + item.h / 2
+        // Preserve visual scale while adapting cleanly to the newly cropped aspect ratio
+        let newW = item.w
+        let newH = newW / ratio
+        const maxW = PAGE_W - 24
+        const maxH = PAGE_H - 24
+        if (newW > maxW) {
+          newW = maxW
+          newH = newW / ratio
+        }
+        if (newH > maxH) {
+          newH = maxH
+          newW = newH * ratio
+        }
+        if (newW < 48) {
+          newW = 48
+          newH = newW / ratio
+        }
+        const newX = clampNumber(cx - newW / 2, 0, PAGE_W - newW)
+        const newY = clampNumber(cy - newH / 2, 0, PAGE_H - newH)
+        return { ...item, src: croppedSrc, x: newX, y: newY, w: newW, h: newH }
+      })
+      latestImagesRef.current = next
+      onChange(next)
+      onCommit(next)
+      setCropItemId(null)
+      toast.success('Photo cropped.')
+    } catch {
+      toast.error('Could not apply cropped photo.')
+    }
+  }
+
   const handlePrintA4 = async () => {
     if (images.length === 0 || printing) return
     setPrinting(true)
@@ -225,6 +282,16 @@ export function ArrangeEditor({
           </Button>
           {activeSelected && (
             <>
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => setCropItemId(activeSelected)}
+                disabled={rotating}
+              >
+                <Crop data-icon="inline-start" />
+                Crop
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -379,6 +446,16 @@ export function ArrangeEditor({
           setConfirmClearOpen(false)
         }}
       />
+
+      {cropTarget && (
+        <ToolCropModal
+          src={cropTarget.src}
+          filename="document.jpg"
+          defaultMode="perspective"
+          onCancel={handleCloseCrop}
+          onConfirm={(res) => void handleCropConfirm(res)}
+        />
+      )}
     </div>
   )
 }

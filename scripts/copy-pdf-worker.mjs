@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 const candidates = [
@@ -11,6 +11,10 @@ const target = resolve('public/pdf.worker.min.mjs')
 
 if (!source) {
   console.warn('[copy-pdf-worker] pdf.worker.min.mjs not found in node_modules/pdfjs-dist')
+  process.exit(0)
+}
+
+if (existsSync(target) && statSync(target).size === statSync(source).size) {
   process.exit(0)
 }
 
