@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -16,6 +17,7 @@ import {
   Plus,
   RotateCw,
   Scissors,
+  ShieldCheck,
   Square,
   Trash2,
   Upload,
@@ -80,12 +82,20 @@ import {
   openPdf,
 } from '@/lib/pdfjs'
 import { formatBytes } from '@/lib/i18n'
+import { hasEmbeddedPdfSignatureBytes } from '@/lib/pdf-sig-detect'
+import {
+  prefetchPdfLib,
+  prefetchSignatureEngine,
+  scheduleIdle,
+} from '@/lib/prefetch-modules'
 import { printPdfBlob, shareFileBlob, triggerDownload } from '@/lib/pdf-utils'
-import { isImageFile } from '@/lib/tool-image-engine'
+import { isImageFile, releaseCanvas } from '@/lib/tool-image-engine'
+import type { PrintImportPayload } from '@/components/app-shell'
 import { cn, createSafeId } from '@/lib/utils'
 
 interface Props {
   customerName?: string
+  initialImport?: PrintImportPayload
 }
 
 type StudioStage = 'crop' | 'sheet'
@@ -104,7 +114,7 @@ function makeRulerTicks(totalMm: number): number[] {
   return ticks
 }
 
-export function IdPrintStudioTool({ customerName }: Props) {
+export function IdPrintStudioTool({ customerName, initialImport }: Props) {
   const [stage, setStage] = useState<StudioStage>('crop')
 
   // Source document state (PDF or image)
@@ -117,6 +127,14 @@ export function IdPrintStudioTool({ customerName }: Props) {
   const [pageDims, setPageDims] = useState<{ width: number; height: number } | null>(null)
   const [loadingSource, setLoadingSource] = useState(false)
   const [sourceError, setSourceError] = useState<string | null>(null)
+
+  // In-place digital signature verification (0% overhead on images / unsigned PDFs)
+  const [hasPdfSignature, setHasPdfSignature] = useState(false)
+  const [sigVerifying, setSigVerifying] = useState(false)
+  const [sigApplied, setSigApplied] = useState(false)
+  const [sigVerifiedLabel, setSigVerifiedLabel] = useState<string | null>(null)
+  const rawPageSrcRef = useRef<string | null>(null)
+  const appliedImportTokenRef = useRef<number | null>(null)
 
   // Password prompt for encrypted government PDFs (e-Aadhaar, e-PAN, etc.)
   const [passwordNeeded, setPasswordNeeded] = useState(false)
@@ -159,9 +177,13 @@ export function IdPrintStudioTool({ customerName }: Props) {
 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Cleanup pdf.js worker document on unmount
+  // Warm pdf-lib in background during idle time & clean up pdf.js worker on unmount
   useEffect(() => {
+    const cancelIdle = scheduleIdle(() => {
+      prefetchPdfLib()
+    }, 1100)
     return () => {
+      cancelIdle()
       void closePdf(pdfDocRef.current)
       pdfDocRef.current = null
     }
@@ -210,7 +232,9 @@ export function IdPrintStudioTool({ customerName }: Props) {
       try {
         const rendered = await renderPdfPageUltraSharp(doc, pageNum)
         setCurrentPage(pageNum)
+        rawPageSrcRef.current = rendered.src
         setPageSrc(rendered.src)
+        setSigApplied(false)
         setEnhancedPageSrc(null)
         setEnhanced(false)
         setBoxRotated(false)
@@ -231,7 +255,12 @@ export function IdPrintStudioTool({ customerName }: Props) {
   )
 
   const openPdfBufferWithPassword = useCallback(
-    async (buffer: ArrayBuffer, password?: string) => {
+    async (
+      buffer: ArrayBuffer,
+      password?: string,
+      overridePreset?: DocPresetId,
+      overrideDual?: boolean,
+    ) => {
       setLoadingSource(true)
       setPasswordError(null)
       setSourceError(null)
@@ -241,7 +270,12 @@ export function IdPrintStudioTool({ customerName }: Props) {
         pdfDocRef.current = doc
         setPageCount(doc.numPages)
         setPasswordNeeded(false)
-        await renderPageNumber(doc, 1, presetId, dualSide)
+        await renderPageNumber(
+          doc,
+          1,
+          overridePreset ?? presetId,
+          overrideDual ?? dualSide,
+        )
       } catch (err) {
         if (isPasswordPdfError(err)) {
           setPasswordNeeded(true)
@@ -259,56 +293,222 @@ export function IdPrintStudioTool({ customerName }: Props) {
     [dualSide, presetId, renderPageNumber],
   )
 
+  const openFileInCrop = useCallback(
+    async (file: File, overridePresetId?: DocPresetId) => {
+      setStage('crop')
+      setSourceError(null)
+      setPasswordError(null)
+      setPasswordNeeded(false)
+      setPendingFrontSrc(null)
+      setActiveSide('front')
+      setBoxRotated(false)
+      setSourceName(file.name)
+      setHasPdfSignature(false)
+      setSigApplied(false)
+      setSigVerifiedLabel(null)
+      rawPageSrcRef.current = null
+
+      let targetPreset = presetId
+      let targetDual = dualSide
+      if (overridePresetId) {
+        const spec = getDocPreset(overridePresetId)
+        targetPreset = overridePresetId
+        targetDual = spec.defaultDualSide
+        setPresetId(targetPreset)
+        setDualSide(targetDual)
+      }
+
+      if (isPdfFile(file)) {
+        try {
+          const buf = await file.arrayBuffer()
+          setPdfBuffer(buf)
+          const hasSig = hasEmbeddedPdfSignatureBytes(buf)
+          setHasPdfSignature(hasSig)
+          if (hasSig) {
+            // Silently warm crypto verifier while PDF renders / user unlocks password
+            prefetchSignatureEngine()
+          }
+          await openPdfBufferWithPassword(buf, undefined, targetPreset, targetDual)
+        } catch (err) {
+          setSourceError(friendlyPdfError(err))
+        }
+        return
+      }
+
+      if (!isImageFile(file)) {
+        setSourceError('Please select a PDF or image file (JPG / PNG / WebP).')
+        return
+      }
+
+      setLoadingSource(true)
+      try {
+        await closePdf(pdfDocRef.current)
+        pdfDocRef.current = null
+        setPdfBuffer(null)
+        setPageCount(1)
+        setCurrentPage(1)
+
+        const raw = await readFileAsDataUrl(file)
+        const limited = await limitImageSize(raw, 2800)
+        const dims = await getImageDimensions(limited)
+        rawPageSrcRef.current = limited
+        setPageSrc(limited)
+        setEnhancedPageSrc(null)
+        setEnhanced(false)
+        setPageDims(dims)
+        resetCropBox(dims, targetPreset, targetDual)
+      } catch {
+        setSourceError('Could not load this image. Please try another file.')
+      } finally {
+        setLoadingSource(false)
+      }
+    },
+    [dualSide, openPdfBufferWithPassword, presetId, resetCropBox],
+  )
+
   const handleSelectFiles = async (fileList: FileList) => {
     const file = fileList[0]
     if (!file) return
+    await openFileInCrop(file)
+  }
 
-    setSourceError(null)
-    setPasswordError(null)
-    setPasswordNeeded(false)
-    setPendingFrontSrc(null)
-    setActiveSide('front')
-    setBoxRotated(false)
-    setSourceName(file.name)
+  // Handle verified PDF handed off from Verify Signature -> Crop in Print Studio
+  useEffect(() => {
+    if (!initialImport) return
+    if (appliedImportTokenRef.current === initialImport.token) return
+    appliedImportTokenRef.current = initialImport.token
+    void openFileInCrop(initialImport.file, initialImport.presetId)
+  }, [initialImport, openFileInCrop])
 
-    if (isPdfFile(file)) {
-      try {
-        const buf = await file.arrayBuffer()
-        setPdfBuffer(buf)
-        await openPdfBufferWithPassword(buf)
-      } catch (err) {
-        setSourceError(friendlyPdfError(err))
-      }
-      return
-    }
+  /**
+   * Verifies the PDF's embedded digital signature in-place inside Print Studio
+   * and composites the exact Adobe Reader "Signature valid" green tick directly
+   * onto the 300-DPI crop image (original PDF bytes remain untouched).
+   */
+  const handleVerifySignatureInStudio = useCallback(async () => {
+    const doc = pdfDocRef.current
+    const baseSrc = rawPageSrcRef.current ?? pageSrc
+    if (!pdfBuffer || !doc || !baseSrc || !pageDims) return
 
-    if (!isImageFile(file)) {
-      setSourceError('Please select a PDF or image file (JPG / PNG / WebP).')
-      return
-    }
-
-    setLoadingSource(true)
+    setSigVerifying(true)
     try {
-      await closePdf(pdfDocRef.current)
-      pdfDocRef.current = null
-      setPdfBuffer(null)
-      setPageCount(1)
-      setCurrentPage(1)
+      const [{ verifyPdfSignatures }, { computeAdobeStampAspect, renderAdobeVerifiedSignatureDataUrl }] =
+        await Promise.all([
+          import('@/lib/pdf-signature-verify'),
+          import('@/lib/adobe-signature-stamp'),
+        ])
 
-      const raw = await readFileAsDataUrl(file)
-      const limited = await limitImageSize(raw, 2800)
-      const dims = await getImageDimensions(limited)
-      setPageSrc(limited)
+      const report = verifyPdfSignatures(pdfBuffer)
+      const validSig = report.signatures.find((s) => s.integrityValid)
+      if (!validSig) {
+        toast.error(
+          report.overallStatus === 'tampered'
+            ? 'Signature invalid — this PDF was modified after signing.'
+            : 'No valid digital signature found in this PDF.',
+        )
+        return
+      }
+
+      // Locate exact signature widget bounding box on current page (works for encrypted PDFs too)
+      const page = await doc.getPage(currentPage)
+      const vp = page.getViewport({ scale: 1 })
+      let widgetRect = report.widgetRect
+      try {
+        const annots = (await page.getAnnotations()) as {
+          subtype?: string
+          fieldType?: string
+          fieldName?: string
+          rect?: number[]
+        }[]
+        const sigAnnot = annots.find(
+          (a) =>
+            a.subtype === 'Widget' &&
+            (a.fieldType === 'Sig' || (a.fieldName && /sig/i.test(a.fieldName))) &&
+            Array.isArray(a.rect) &&
+            a.rect.length === 4,
+        )
+        if (sigAnnot?.rect) {
+          const [rx1, ry1, rx2, ry2] = sigAnnot.rect
+          if (Math.abs(rx2 - rx1) >= 20 && Math.abs(ry2 - ry1) >= 12) {
+            widgetRect = {
+              x1: Math.min(rx1, rx2),
+              y1: Math.min(ry1, ry2),
+              x2: Math.max(rx1, rx2),
+              y2: Math.max(ry1, ry2),
+            }
+          }
+        }
+      } finally {
+        page.cleanup()
+      }
+
+      const aspect = computeAdobeStampAspect(widgetRect)
+      const stampUrl = renderAdobeVerifiedSignatureDataUrl({
+        signature: validSig,
+        solidWhiteBg: true,
+        mode: 'adobe',
+        aspectRatio: aspect,
+      })
+
+      const loadImg = (src: string) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image()
+          img.onload = () => resolve(img)
+          img.onerror = reject
+          img.src = src
+        })
+
+      const [pageImg, stampImg] = await Promise.all([loadImg(baseSrc), loadImg(stampUrl)])
+      const canvas = document.createElement('canvas')
+      canvas.width = pageImg.naturalWidth
+      canvas.height = pageImg.naturalHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(pageImg, 0, 0)
+
+      // Map PDF widget points (bottom-left origin) -> rendered 300-DPI canvas pixels (top-left origin)
+      const bleedX = 1.5 / Math.max(1, vp.width)
+      const bleedY = 1.5 / Math.max(1, vp.height)
+      const xPct = widgetRect
+        ? Math.max(0.01, widgetRect.x1 / vp.width - bleedX)
+        : 0.56
+      const wPct = widgetRect
+        ? Math.min(0.62, (widgetRect.x2 - widgetRect.x1) / vp.width + bleedX * 2)
+        : 0.34
+      const drawW = canvas.width * wPct
+      const drawH = drawW * aspect
+      const drawX = canvas.width * xPct
+      const drawY = widgetRect
+        ? Math.max(0, (1 - widgetRect.y2 / vp.height - bleedY) * canvas.height)
+        : canvas.height * 0.72
+
+      ctx.drawImage(stampImg, drawX, drawY, drawW, drawH)
+      const compositedSrc = canvas.toDataURL('image/png')
+      releaseCanvas(canvas)
+
+      setPageSrc(compositedSrc)
       setEnhancedPageSrc(null)
       setEnhanced(false)
-      setPageDims(dims)
-      resetCropBox(dims, presetId, dualSide)
-    } catch {
-      setSourceError('Could not load this image. Please try another file.')
+      setSigApplied(true)
+      setSigVerifiedLabel(
+        validSig.trustedRootName
+          ? `${validSig.trustedRootName} Root`
+          : validSig.authorityLabel ?? 'Signature Valid',
+      )
+      toast.success('Signature verified — green tick applied.')
+    } catch (err) {
+      toast.error(friendlyPdfError(err))
     } finally {
-      setLoadingSource(false)
+      setSigVerifying(false)
     }
-  }
+  }, [currentPage, pageDims, pageSrc, pdfBuffer])
+
+  const handleRevertSignatureInStudio = useCallback(() => {
+    if (!rawPageSrcRef.current) return
+    setPageSrc(rawPageSrcRef.current)
+    setEnhancedPageSrc(null)
+    setEnhanced(false)
+    setSigApplied(false)
+  }, [])
 
   const handleSelectPreset = (nextId: DocPresetId) => {
     const spec = getDocPreset(nextId)
@@ -959,6 +1159,65 @@ export function IdPrintStudioTool({ customerName }: Props) {
                     )}
                   </div>
                 </div>
+
+                {/* In-Place Digital Signature Verify Strip (shown ONLY when PDF contains a signature) */}
+                {hasPdfSignature && pdfBuffer && (
+                  <div
+                    className={cn(
+                      'flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2',
+                      sigApplied
+                        ? 'border-[#029E76]/25 bg-[#029E76]/8'
+                        : 'border-[#091DBD]/20 bg-[#f0f2ff]',
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2 text-xs">
+                      {sigApplied ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#029E76]" />
+                      ) : (
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-[#091DBD]" />
+                      )}
+                      <span
+                        className={cn(
+                          'truncate font-bold',
+                          sigApplied ? 'text-[#016b50]' : 'text-[#141413]',
+                        )}
+                      >
+                        {sigApplied
+                          ? `Signature Verified${sigVerifiedLabel ? ` · ${sigVerifiedLabel}` : ''}`
+                          : 'Digital signature detected in PDF'}
+                      </span>
+                    </div>
+
+                    {sigApplied ? (
+                      <button
+                        type="button"
+                        onClick={handleRevertSignatureInStudio}
+                        className="rounded-full border border-[#029E76]/35 bg-white px-3 py-1 text-[11px] font-semibold text-[#016b50] transition-colors hover:bg-[#029E76] hover:text-white"
+                      >
+                        Show ?
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={sigVerifying}
+                        onClick={() => void handleVerifySignatureInStudio()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#029E76] px-3.5 py-1 text-[11px] font-semibold text-white shadow-2xs transition-colors hover:bg-[#018562] disabled:opacity-60"
+                      >
+                        {sigVerifying ? (
+                          <>
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            Verifying…
+                          </>
+                        ) : (
+                          <>
+                            <Check className="h-3 w-3" />
+                            Verify Signature (?)
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Pending Front Preview Banner when Cropping Back */}
                 {dualSide && pendingFrontSrc && (

@@ -9,6 +9,13 @@ import type { DocId } from '@/lib/types'
 import { HomeScreen } from '@/components/home-screen'
 import { OfflineIndicator } from '@/components/offline-indicator'
 import type { ToolId } from '@/components/tools/tool-shared'
+import type { DocPresetId } from '@/lib/id-print-layout'
+
+export interface PrintImportPayload {
+  file: File
+  presetId?: DocPresetId
+  token: number
+}
 
 function ScreenSkeleton() {
   return (
@@ -67,7 +74,7 @@ type View =
       initialSide?: 'front' | 'back'
       initialRecrop?: { src: string; specId?: string; returnToSheet?: boolean }
     }
-  | { name: 'tool'; toolId: ToolId; initialPdf?: File }
+  | { name: 'tool'; toolId: ToolId; initialPdf?: File; initialPrintImport?: PrintImportPayload }
 
 function ActiveSessionShell() {
   const { customerName, switchCustomer } = useSession()
@@ -76,6 +83,13 @@ function ActiveSessionShell() {
   const backToDashboard = useCallback(() => setView({ name: 'dashboard' }), [])
   const openSignWithPdf = useCallback((pdfFile: File) => {
     setView({ name: 'tool', toolId: 'pdf-signer', initialPdf: pdfFile })
+  }, [])
+  const openPrintStudioWithPdf = useCallback((file: File, presetId?: DocPresetId) => {
+    setView({
+      name: 'tool',
+      toolId: 'id-print-studio',
+      initialPrintImport: { file, presetId, token: Date.now() },
+    })
   }, [])
 
   // Hardware/browser Back from Dashboard returns safely to Home (keeping session saved)
@@ -106,9 +120,11 @@ function ActiveSessionShell() {
       <ToolsWorkspace
         activeTool={view.toolId}
         initialPdf={view.initialPdf}
+        initialPrintImport={view.initialPrintImport}
         customerName={customerName}
         onChangeTool={(toolId) => setView({ name: 'tool', toolId })}
         onSignPdf={openSignWithPdf}
+        onOpenInPrintStudio={openPrintStudioWithPdf}
         onBack={backToDashboard}
       />
     )
@@ -134,7 +150,7 @@ function ActiveSessionShell() {
 type HomeView =
   | { name: 'home' }
   | { name: 'settings' }
-  | { name: 'tool'; toolId: ToolId; initialPdf?: File }
+  | { name: 'tool'; toolId: ToolId; initialPdf?: File; initialPrintImport?: PrintImportPayload }
   | { name: 'scan'; docId: 'image-tools' | 'others' }
 
 function Shell() {
@@ -190,9 +206,17 @@ function Shell() {
         <ToolsWorkspace
           activeTool={homeView.toolId}
           initialPdf={homeView.initialPdf}
+          initialPrintImport={homeView.initialPrintImport}
           onChangeTool={(toolId) => setHomeView({ name: 'tool', toolId })}
           onSignPdf={(pdfFile) =>
             setHomeView({ name: 'tool', toolId: 'pdf-signer', initialPdf: pdfFile })
+          }
+          onOpenInPrintStudio={(file, presetId) =>
+            setHomeView({
+              name: 'tool',
+              toolId: 'id-print-studio',
+              initialPrintImport: { file, presetId, token: Date.now() },
+            })
           }
           onBack={closeHomeSubView}
         />

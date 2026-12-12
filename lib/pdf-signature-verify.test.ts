@@ -1,7 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import forge from 'node-forge'
-import { verifyPdfSignatures } from './pdf-signature-verify'
+import {
+  getBundledCcaRoots,
+  verifyCertificateChainAgainstRoots,
+  verifyPdfSignatures,
+} from './pdf-signature-verify'
 
 /**
  * Helper: builds a genuine PKCS#7-signed PDF buffer with valid /ByteRange,
@@ -165,5 +169,66 @@ describe('Offline PDF Digital Signature Verifier (PKCS#7 / CMS)', () => {
     assert.equal(report.signatures[0].integrityValid, true)
     assert.equal(report.signatures[0].isSelfSigned, true)
     assert.equal(report.signatures[0].recognizedAuthority, false)
+    assert.equal(report.signatures[0].rootTrusted, false)
+  })
+
+  it('loads all 4 official bundled Government of India CCA Root CA certificates', () => {
+    const roots = getBundledCcaRoots()
+    const labels = roots.map((r) => r.label)
+    assert.equal(roots.length, 4)
+    assert.ok(labels.includes('CCA India 2022'))
+    assert.ok(labels.includes('CCA India 2022 SPL'))
+    assert.ok(labels.includes('CCA India 2015 SPL'))
+    assert.ok(labels.includes('CCA India 2014'))
+  })
+
+  it('cryptographically verifies 3-level X.509 chain (Leaf -> Sub-CA -> Root) and rejects forged roots', () => {
+    const rootKeys = forge.pki.rsa.generateKeyPair(1024)
+    const subKeys = forge.pki.rsa.generateKeyPair(1024)
+    const leafKeys = forge.pki.rsa.generateKeyPair(1024)
+
+    const rootCert = forge.pki.createCertificate()
+    rootCert.publicKey = rootKeys.publicKey
+    rootCert.serialNumber = '01'
+    rootCert.validity.notBefore = new Date(Date.now() - 86_400_000)
+    rootCert.validity.notAfter = new Date(Date.now() + 365 * 86_400_000)
+    const rootAttrs = [{ name: 'commonName', value: 'CCA India Test Root' }]
+    rootCert.setSubject(rootAttrs)
+    rootCert.setIssuer(rootAttrs)
+    rootCert.setExtensions([{ name: 'basicConstraints', cA: true }])
+    rootCert.sign(rootKeys.privateKey, forge.md.sha256.create())
+
+    const subCert = forge.pki.createCertificate()
+    subCert.publicKey = subKeys.publicKey
+    subCert.serialNumber = '02'
+    subCert.validity.notBefore = new Date(Date.now() - 86_400_000)
+    subCert.validity.notAfter = new Date(Date.now() + 365 * 86_400_000)
+    const subAttrs = [{ name: 'commonName', value: 'Sub-CA India Test' }]
+    subCert.setSubject(subAttrs)
+    subCert.setIssuer(rootAttrs)
+    subCert.setExtensions([{ name: 'basicConstraints', cA: true }])
+    subCert.sign(rootKeys.privateKey, forge.md.sha256.create())
+
+    const leafCert = forge.pki.createCertificate()
+    leafCert.publicKey = leafKeys.publicKey
+    leafCert.serialNumber = '03'
+    leafCert.validity.notBefore = new Date(Date.now() - 86_400_000)
+    leafCert.validity.notAfter = new Date(Date.now() + 365 * 86_400_000)
+    leafCert.setSubject([{ name: 'commonName', value: 'DS GOVT AUTHORITY' }])
+    leafCert.setIssuer(subAttrs)
+    leafCert.sign(subKeys.privateKey, forge.md.sha256.create())
+
+    // Anchored against matching root -> rootTrusted: true
+    const verified = verifyCertificateChainAgainstRoots(leafCert, [leafCert, subCert], [
+      { label: 'CCA India Test Root', cert: rootCert },
+    ])
+    assert.equal(verified.chainVerified, true)
+    assert.equal(verified.rootTrusted, true)
+    assert.equal(verified.trustedRootName, 'CCA India Test Root')
+
+    // Against real official CCA roots (unrelated to synthetic test root) -> rootTrusted: false
+    const untrusted = verifyCertificateChainAgainstRoots(leafCert, [leafCert, subCert])
+    assert.equal(untrusted.chainVerified, true)
+    assert.equal(untrusted.rootTrusted, false)
   })
 })

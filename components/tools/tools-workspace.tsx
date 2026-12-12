@@ -9,6 +9,9 @@ import {
   type ToolId,
 } from '@/components/tools/tool-shared'
 import { useSession } from '@/lib/session-store'
+import { prefetchTool } from '@/lib/prefetch-modules'
+import type { DocPresetId } from '@/lib/id-print-layout'
+import type { PrintImportPayload } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 
 function ToolSkeleton() {
@@ -54,8 +57,10 @@ const IdPrintStudioTool = dynamic(
 interface ToolsWorkspaceProps {
   activeTool: ToolId
   initialPdf?: File
+  initialPrintImport?: PrintImportPayload
   onChangeTool: (tool: ToolId) => void
   onSignPdf: (file: File) => void
+  onOpenInPrintStudio?: (file: File, presetId?: DocPresetId) => void
   onBack: () => void
   customerName?: string
 }
@@ -63,8 +68,10 @@ interface ToolsWorkspaceProps {
 export function ToolsWorkspace({
   activeTool,
   initialPdf,
+  initialPrintImport,
   onChangeTool,
   onSignPdf,
+  onOpenInPrintStudio,
   onBack,
   customerName,
 }: ToolsWorkspaceProps) {
@@ -138,6 +145,8 @@ export function ToolsWorkspace({
                   key={tool.id}
                   type="button"
                   onClick={() => onChangeTool(tool.id)}
+                  onMouseEnter={() => prefetchTool(tool.id)}
+                  onFocus={() => prefetchTool(tool.id)}
                   className={cn(
                     'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-all',
                     active
@@ -169,10 +178,16 @@ export function ToolsWorkspace({
           <PdfSignerTool customerName={customerName} initialPdf={initialPdf} />
         )}
         {activeTool === 'pdf-verify' && (
-          <PdfVerifyTool customerName={customerName} />
+          <PdfVerifyTool
+            customerName={customerName}
+            onOpenInPrintStudio={onOpenInPrintStudio}
+          />
         )}
         {activeTool === 'id-print-studio' && (
-          <IdPrintStudioTool customerName={customerName} />
+          <IdPrintStudioTool
+            customerName={customerName}
+            initialImport={initialPrintImport}
+          />
         )}
       </div>
     </main>

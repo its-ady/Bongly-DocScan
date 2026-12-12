@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import {
   ArrowRight,
@@ -24,6 +24,11 @@ import { QUICK_TOOLS, type ToolId } from '@/components/tools/tool-shared'
 import { useSession, type CustomerSession } from '@/lib/session-store'
 import { useBackButton } from '@/lib/use-back-button'
 import { DOC_CONFIGS, isDocComplete } from '@/lib/types'
+import {
+  prefetchTool,
+  prefetchToolsWorkspace,
+  scheduleIdle,
+} from '@/lib/prefetch-modules'
 import { cn } from '@/lib/utils'
 
 function countCompletedDocs(session: CustomerSession): number {
@@ -64,6 +69,15 @@ export function HomeScreen({
   const [deleteTarget, setDeleteTarget] = useState<CustomerSession | null>(null)
 
   useBackButton(deleteTarget !== null, () => setDeleteTarget(null))
+
+  // Silently warm frequently used tools in the background once initial paint settles
+  useEffect(() => {
+    return scheduleIdle(() => {
+      prefetchToolsWorkspace()
+      prefetchTool('id-print-studio')
+      prefetchTool('pdf-verify')
+    }, 900)
+  }, [])
 
   const canStart = name.trim().length > 0
 
@@ -217,6 +231,14 @@ export function HomeScreen({
               <button
                 type="button"
                 onClick={() => onOpenTool('id-print-studio')}
+                onMouseEnter={() => {
+                  prefetchToolsWorkspace()
+                  prefetchTool('id-print-studio')
+                }}
+                onFocus={() => {
+                  prefetchToolsWorkspace()
+                  prefetchTool('id-print-studio')
+                }}
                 className="group relative mt-2.5 flex w-full items-center justify-between gap-3 overflow-hidden rounded-full border-[1.5px] border-[#091DBD] bg-[linear-gradient(95deg,#f3f6ff_0%,#FFFFFF_52%,#edf1ff_100%)] px-3.5 py-2.5 text-left shadow-[0_6px_22px_rgba(9,29,189,0.11)] ring-1 ring-inset ring-[#091DBD]/10 transition-all duration-200 hover:bg-[linear-gradient(95deg,#eaf0ff_0%,#FFFFFF_50%,#e3eaff_100%)] hover:shadow-[0_10px_28px_rgba(9,29,189,0.18)] active:scale-[0.99] sm:px-4 sm:py-3"
               >
                 {/* Subtle precision ruler ticks accent on right edge */}
@@ -300,6 +322,14 @@ export function HomeScreen({
                     key={tool.id}
                     type="button"
                     onClick={() => onOpenTool(tool.id)}
+                    onMouseEnter={() => {
+                      prefetchToolsWorkspace()
+                      prefetchTool(tool.id)
+                    }}
+                    onFocus={() => {
+                      prefetchToolsWorkspace()
+                      prefetchTool(tool.id)
+                    }}
                     className="group relative flex items-center gap-3 overflow-hidden rounded-2xl border border-[#e0e4f8] bg-white p-3.5 text-left shadow-[0_4px_18px_rgba(9,29,189,0.05)] transition-all hover:border-[#091DBD]/35 hover:shadow-[0_8px_24px_rgba(9,29,189,0.1)] active:scale-[0.985] sm:flex-col sm:items-start sm:pt-4"
                   >
                     <span

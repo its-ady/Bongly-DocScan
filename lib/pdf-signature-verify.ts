@@ -1,4 +1,5 @@
 import forge from 'node-forge'
+import { CCA_INDIA_ROOT_CAS } from './cca-india-roots'
 
 export type SignatureStatus = 'valid' | 'unverified-ca' | 'tampered' | 'error'
 
@@ -54,6 +55,12 @@ export interface VerifiedPdfSignature {
   byteRange: [number, number, number, number]
   certificateChainCount: number
   chainVerified: boolean
+  /** True when the X.509 certificate chain cryptographically verifies against a bundled official CCA India Root CA. */
+  rootTrusted: boolean
+  /** Name of the official root CA that cryptographically verified this chain (e.g. "CCA India 2022"). */
+  trustedRootName?: string
+  /** Public X.509 certificates (PEM) embedded in the signature (never contains private data). */
+  certPems: string[]
   errorMessage?: string
 }
 
@@ -284,34 +291,167 @@ function findSignerCertificate(
   return leaf ?? certs[0]
 }
 
-function verifyEmbeddedChain(
-  leaf: forge.pki.Certificate,
-  certs: forge.pki.Certificate[],
+let cachedCcaRoots: { label: string; cert: forge.pki.Certificate }[] | null = null
+
+export function getBundledCcaRoots(): { label: string; cert: forge.pki.Certificate }[] {
+  if (cachedCcaRoots) return cachedCcaRoots
+  cachedCcaRoots = CCA_INDIA_ROOT_CAS.flatMap((entry) => {
+    try {
+      return [{ label: entry.label, cert: forge.pki.certificateFromPem(entry.pem) }]
+    } catch {
+      return []
+    }
+  })
+  return cachedCcaRoots
+}
+
+interface ChainVerificationResult {
+  chainVerified: boolean
+  rootTrusted: boolean
+  trustedRootName?: string
+}
+
+function sameDistinguishedName(
+  a: { hash?: string | null; attributes: forge.pki.CertificateField[] },
+  b: { hash?: string | null; attributes: forge.pki.CertificateField[] },
 ): boolean {
-  if (certs.length <= 1) return false
+  if (a.hash && b.hash && a.hash === b.hash) return true
+  const norm = (attrs: forge.pki.CertificateField[]) =>
+    attrs
+      .map((f) => `${(f.shortName ?? f.name ?? f.type ?? '').toLowerCase()}=${String(f.value ?? '').trim().toLowerCase()}`)
+      .filter((s) => !s.endsWith('='))
+      .sort()
+      .join('|')
+  const na = norm(a.attributes)
+  return na.length > 0 && na === norm(b.attributes)
+}
+
+/**
+ * Cryptographically walks the X.509 certificate chain from the leaf signer
+ * through embedded intermediate CAs and checks whether any link is signed by
+ * an official bundled Government of India CCA Root CA (Step 3).
+ */
+export function verifyCertificateChainAgainstRoots(
+  leaf: forge.pki.Certificate,
+  embeddedCerts: forge.pki.Certificate[],
+  extraRoots?: { label: string; cert: forge.pki.Certificate }[],
+): ChainVerificationResult {
+  const roots = extraRoots ?? getBundledCcaRoots()
   let current = leaf
   let verifiedAtLeastOne = false
   const visited = new Set<string>([current.serialNumber])
 
-  for (let depth = 0; depth < certs.length; depth++) {
-    const issuerHash = current.issuer.hash
-    if (issuerHash === current.subject.hash) {
-      return verifiedAtLeastOne
+  const checkDirectRoot = (cert: forge.pki.Certificate): string | undefined => {
+    for (const root of roots) {
+      // Exact root match
+      if (
+        sameDistinguishedName(cert.subject, root.cert.subject) &&
+        normalizeSerial(cert.serialNumber) === normalizeSerial(root.cert.serialNumber)
+      ) {
+        return root.label
+      }
+      // Cryptographic signature check against official root public key
+      if (sameDistinguishedName(cert.issuer, root.cert.subject)) {
+        try {
+          if (root.cert.verify(cert)) {
+            return root.label
+          }
+        } catch {
+          // continue checking other roots
+        }
+      }
     }
-    const parent = certs.find(
-      (c) => c.subject.hash === issuerHash && !visited.has(c.serialNumber),
+    return undefined
+  }
+
+  // Direct check in case leaf is signed directly by a root CA
+  const directRoot = checkDirectRoot(current)
+  if (directRoot) {
+    return { chainVerified: true, rootTrusted: true, trustedRootName: directRoot }
+  }
+
+  for (let depth = 0; depth < embeddedCerts.length + 1; depth++) {
+    if (sameDistinguishedName(current.issuer, current.subject)) {
+      // Self-signed top of embedded chain — check if it matches a trusted root
+      const matched = checkDirectRoot(current)
+      return {
+        chainVerified: verifiedAtLeastOne || Boolean(matched),
+        rootTrusted: Boolean(matched),
+        trustedRootName: matched,
+      }
+    }
+
+    const parent = embeddedCerts.find(
+      (c) => sameDistinguishedName(c.subject, current.issuer) && !visited.has(c.serialNumber),
     )
-    if (!parent) break
+    if (!parent) {
+      // Top embedded cert's issuer might be a bundled root CA not embedded in the PDF
+      const rootLabel = checkDirectRoot(current)
+      return {
+        chainVerified: verifiedAtLeastOne || Boolean(rootLabel),
+        rootTrusted: Boolean(rootLabel),
+        trustedRootName: rootLabel,
+      }
+    }
+
     try {
-      if (!parent.verify(current)) return false
+      if (!parent.verify(current)) {
+        return { chainVerified: false, rootTrusted: false }
+      }
       verifiedAtLeastOne = true
       visited.add(parent.serialNumber)
       current = parent
+
+      const rootLabel = checkDirectRoot(current)
+      if (rootLabel) {
+        return { chainVerified: true, rootTrusted: true, trustedRootName: rootLabel }
+      }
     } catch {
-      return false
+      return { chainVerified: false, rootTrusted: false }
     }
   }
-  return verifiedAtLeastOne
+
+  return { chainVerified: verifiedAtLeastOne, rootTrusted: false }
+}
+
+/**
+ * Decodes a PDF literal string `(...)` payload into raw binary bytes (used by
+ * some older Indian e-District / PDFBox signers instead of `<hex>`).
+ */
+function decodePdfLiteralBytes(rawInsideParens: string): string {
+  let out = ''
+  for (let i = 0; i < rawInsideParens.length; i++) {
+    const ch = rawInsideParens[i]
+    if (ch !== '\\') {
+      out += ch
+      continue
+    }
+    const next = rawInsideParens[++i]
+    if (next === undefined) break
+    if (next === 'n') out += '\n'
+    else if (next === 'r') out += '\r'
+    else if (next === 't') out += '\t'
+    else if (next === 'b') out += '\b'
+    else if (next === 'f') out += '\f'
+    else if (next === '(' || next === ')' || next === '\\') out += next
+    else if (next === '\r') {
+      if (rawInsideParens[i + 1] === '\n') i++
+    } else if (next === '\n') {
+      // escaped line continuation
+    } else if (next >= '0' && next <= '7') {
+      let oct = next
+      if (rawInsideParens[i + 1] >= '0' && rawInsideParens[i + 1] <= '7') {
+        oct += rawInsideParens[++i]
+        if (rawInsideParens[i + 1] >= '0' && rawInsideParens[i + 1] <= '7') {
+          oct += rawInsideParens[++i]
+        }
+      }
+      out += String.fromCharCode(parseInt(oct, 8) & 0xff)
+    } else {
+      out += next
+    }
+  }
+  return out
 }
 
 function digestByteSlices(
@@ -322,7 +462,7 @@ function digestByteSlices(
   const [b0, l0, b1, l1] = byteRange
   const updateChunked = (start: number, length: number) => {
     const CHUNK = 0x8000
-    const end = start + length
+    const end = Math.min(bytes.length, start + length)
     for (let pos = start; pos < end; pos += CHUNK) {
       const slice = bytes.subarray(pos, Math.min(pos + CHUNK, end))
       md.update(String.fromCharCode(...slice), 'raw')
@@ -335,7 +475,7 @@ function digestByteSlices(
 
 interface RawSignatureMatch {
   byteRange: [number, number, number, number]
-  contentsHex: string
+  derBytes: string
   dictWindow: string
 }
 
@@ -358,23 +498,37 @@ function extractRawSignatures(bytes: Uint8Array, pdfText: string): RawSignatureM
       b0 < 0 ||
       l0 <= 0 ||
       b1 <= b0 + l0 ||
-      b1 + l1 > bytes.length
+      b1 > bytes.length ||
+      b1 + l1 > bytes.length + 2
     ) {
       continue
     }
 
-    // Extract the hex string stored inside the ByteRange gap [b0+l0, b1]
-    const gapText = pdfText.slice(b0 + l0, b1)
-    const hexMatch = gapText.match(/<([0-9A-Fa-f\s]+)>/)
-    if (!hexMatch) continue
+    // Extract payload inside the ByteRange gap [b0+l0, b1]:
+    // Supports both standard <HEX> and binary PDF literal string (...) payloads.
+    const gapText = pdfText.slice(b0 + l0, b1).trim()
+    let derBytes: string | null = null
 
-    const winStart = Math.max(0, m.index - 600)
-    const winEnd = Math.min(pdfText.length, m.index + 600)
-    const dictWindow = pdfText.slice(winStart, winEnd)
+    const hexMatch = gapText.match(/<([0-9A-Fa-f\s]+)>/)
+    if (hexMatch) {
+      derBytes = hexToBinaryString(hexMatch[1])
+    } else if (gapText.startsWith('(') && gapText.endsWith(')')) {
+      derBytes = decodePdfLiteralBytes(gapText.slice(1, -1))
+    }
+
+    if (!derBytes || derBytes.length < 16) continue
+
+    // Combine windows around BOTH /ByteRange and the /Contents gap so metadata
+    // (/SubFilter, /M, /Reason, /Location, /Name) is always found even when
+    // /Contents is 32KB+ hex between them.
+    const brWin = pdfText.slice(Math.max(0, m.index - 600), Math.min(pdfText.length, m.index + 600))
+    const preGapWin = pdfText.slice(Math.max(0, b0 + l0 - 500), b0 + l0)
+    const postGapWin = pdfText.slice(b1, Math.min(pdfText.length, b1 + 500))
+    const dictWindow = `${preGapWin}\n${brWin}\n${postGapWin}`
 
     matches.push({
-      byteRange: [b0, l0, b1, l1],
-      contentsHex: hexMatch[1],
+      byteRange: [b0, l0, b1, Math.min(l1, bytes.length - b1)],
+      derBytes,
       dictWindow,
     })
   }
@@ -417,7 +571,7 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
     const dictSigningTime = pdfDictM ? parsePdfDate(pdfDictM) : undefined
 
     try {
-      const derBytes = hexToBinaryString(raw.contentsHex)
+      const derBytes = raw.derBytes
       // parseAllBytes: false ignores trailing 0x00 PDF padding after the outer ASN.1 SEQUENCE
       const asn1 = forge.asn1.fromDer(derBytes, {
         strict: false,
@@ -463,6 +617,8 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
           byteRange: raw.byteRange,
           certificateChainCount: certs.length,
           chainVerified: false,
+          rootTrusted: false,
+          certPems: [],
           errorMessage: 'Signer certificate or signature payload is missing from PKCS#7 container.',
         }
       }
@@ -498,9 +654,18 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
       }
 
       const signingTime = attrSigningTime ?? dictSigningTime
-      const digestMatches = embeddedMessageDigest
-        ? embeddedMessageDigest === computedDocDigest
-        : true
+      // Support both detached PKCS#7/CAdES (messageDigest attr) and adbe.pkcs7.sha1 (encapsulated SHA-1 in p7.content)
+      let digestMatches = true
+      if (embeddedMessageDigest) {
+        digestMatches = embeddedMessageDigest === computedDocDigest
+      } else if (subFilter?.toLowerCase().includes('pkcs7.sha1') && p7.content) {
+        const encBytes =
+          typeof p7.content === 'string' ? p7.content : p7.content.getBytes()
+        if (encBytes.length === 20) {
+          const sha1DocDigest = digestByteSlices(forge.md.sha1.create(), bytes, raw.byteRange)
+          digestMatches = encBytes === sha1DocDigest
+        }
+      }
 
       // 3. Verify cryptographic signature with signer certificate's public key
       let cryptoSignatureValid = false
@@ -542,7 +707,8 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
       const signer = extractParty(signerCert.subject.attributes)
       const issuer = extractParty(signerCert.issuer.attributes)
       const isSelfSigned = signerCert.subject.hash === signerCert.issuer.hash
-      const chainVerified = verifyEmbeddedChain(signerCert, certs)
+      const { chainVerified, rootTrusted, trustedRootName } =
+        verifyCertificateChainAgainstRoots(signerCert, certs)
       const { recognized: recognizedAuthority, label: authorityLabel } = matchRecognizedAuthority(
         signer,
         issuer,
@@ -559,11 +725,25 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
       let status: SignatureStatus
       if (!integrityValid) {
         status = 'tampered'
-      } else if (recognizedAuthority && !isSelfSigned) {
+      } else if (rootTrusted || (recognizedAuthority && !isSelfSigned)) {
         status = 'valid'
       } else {
         status = 'unverified-ca'
       }
+
+      const certPems = [
+        signerCert,
+        ...certs.filter((c) => c !== signerCert),
+      ]
+        .slice(0, 6)
+        .map((c) => {
+          try {
+            return forge.pki.certificateToPem(c)
+          } catch {
+            return ''
+          }
+        })
+        .filter(Boolean)
 
       return {
         index: idx + 1,
@@ -572,8 +752,8 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
         digestMatches,
         cryptoSignatureValid,
         coversWholeDocument,
-        recognizedAuthority,
-        authorityLabel,
+        recognizedAuthority: rootTrusted || recognizedAuthority,
+        authorityLabel: authorityLabel ?? (trustedRootName ? `${trustedRootName} (Govt of India)` : undefined),
         isSelfSigned,
         validAtSigningTime,
         isExpiredNow,
@@ -592,6 +772,9 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
         byteRange: raw.byteRange,
         certificateChainCount: certs.length,
         chainVerified,
+        rootTrusted,
+        trustedRootName,
+        certPems,
       }
     } catch (err) {
       return {
@@ -620,6 +803,8 @@ export function verifyPdfSignatures(buffer: ArrayBuffer | Uint8Array): PdfVerifi
         byteRange: raw.byteRange,
         certificateChainCount: 0,
         chainVerified: false,
+        rootTrusted: false,
+        certPems: [],
         errorMessage:
           err instanceof Error
             ? err.message
