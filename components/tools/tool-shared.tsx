@@ -14,6 +14,7 @@ import {
   Lock,
   Printer,
   Share2,
+  ShieldCheck,
   Upload,
 } from 'lucide-react'
 import { safeFileName } from '@/lib/pdf-utils'
@@ -24,6 +25,7 @@ export type ToolId =
   | 'pdf-resizer'
   | 'image-to-pdf'
   | 'pdf-signer'
+  | 'pdf-verify'
   | 'id-print-studio'
 
 export interface ToolMeta {
@@ -67,6 +69,14 @@ export const QUICK_TOOLS: ToolMeta[] = [
     title: 'Sign PDF',
     shortTitle: 'Sign PDF',
     desc: 'Signature & quick stamps',
+  },
+  {
+    id: 'pdf-verify',
+    icon: ShieldCheck,
+    accent: 'green',
+    title: 'Verify Signature',
+    shortTitle: 'Verify PDF',
+    desc: 'e-Aadhaar & e-Ration check',
   },
   {
     id: 'id-print-studio',

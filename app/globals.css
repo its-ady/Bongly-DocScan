@@ -2,8 +2,8 @@
 @import 'tw-animate-css';
 
 @theme inline {
-  --font-heading: var(--font-sora), var(--font-noto-bengali), sans-serif;
-  --font-sans: var(--font-sora), var(--font-noto-bengali), sans-serif;
+  --font-heading: var(--font-sora), sans-serif;
+  --font-sans: var(--font-sora), sans-serif;
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -70,7 +70,7 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: var(--font-sora), var(--font-noto-bengali), sans-serif;
+    font-family: var(--font-sora), sans-serif;
   }
   html {
     @apply font-sans;

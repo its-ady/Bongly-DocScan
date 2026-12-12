@@ -1,4 +1,4 @@
-const CACHE = 'next-docscan-v41'
+const CACHE = 'next-docscan-v42'
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',

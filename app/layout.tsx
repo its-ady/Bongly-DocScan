@@ -1,19 +1,12 @@
 import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
-import { Noto_Sans_Bengali, Sora } from 'next/font/google'
+import { Sora } from 'next/font/google'
 import './globals.css'
 import { ServiceWorkerRegister } from '@/components/service-worker-register'
 
 const sora = Sora({
   variable: '--font-sora',
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  display: 'swap',
-})
-
-const notoSansBengali = Noto_Sans_Bengali({
-  variable: '--font-noto-bengali',
-  subsets: ['bengali'],
   weight: ['400', '500', '600', '700'],
   display: 'swap',
 })
@@ -90,7 +83,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${sora.variable} ${notoSansBengali.variable} bg-background light`}
+      className={`${sora.variable} bg-background light`}
     >
       <head>
         <script

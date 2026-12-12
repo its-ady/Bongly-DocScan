@@ -213,8 +213,8 @@ function Shell() {
 export function App() {
   return (
     <SessionProvider>
-      <Shell />
       <OfflineIndicator />
+      <Shell />
       <Toaster position="top-center" richColors />
     </SessionProvider>
   )

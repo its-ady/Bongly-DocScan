@@ -286,7 +286,7 @@ export function HomeScreen({
               <span className="text-xs text-[#5a5a6a]">Direct access · No setup</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {QUICK_TOOLS.filter((tool) => tool.id !== 'id-print-studio').map((tool) => {
                 const Icon = tool.icon
                 const stripClass =

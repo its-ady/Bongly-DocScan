@@ -41,6 +41,11 @@ const PdfSignerTool = dynamic(
   { loading: () => <ToolSkeleton /> },
 )
 
+const PdfVerifyTool = dynamic(
+  () => import('@/components/tools/pdf-verify-tool').then((m) => m.PdfVerifyTool),
+  { loading: () => <ToolSkeleton /> },
+)
+
 const IdPrintStudioTool = dynamic(
   () => import('@/components/tools/id-print-studio-tool').then((m) => m.IdPrintStudioTool),
   { loading: () => <ToolSkeleton /> },
@@ -162,6 +167,9 @@ export function ToolsWorkspace({
         )}
         {activeTool === 'pdf-signer' && (
           <PdfSignerTool customerName={customerName} initialPdf={initialPdf} />
+        )}
+        {activeTool === 'pdf-verify' && (
+          <PdfVerifyTool customerName={customerName} />
         )}
         {activeTool === 'id-print-studio' && (
           <IdPrintStudioTool customerName={customerName} />

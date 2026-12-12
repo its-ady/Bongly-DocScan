@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Wifi, WifiOff } from 'lucide-react'
+import { Wifi, WifiOff, X } from 'lucide-react'
 
 function subscribeOnline(cb: () => void) {
   window.addEventListener('online', cb)
@@ -23,6 +23,7 @@ function getServerSnapshot() {
 export function OfflineIndicator() {
   const online = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getServerSnapshot)
   const [showBackOnline, setShowBackOnline] = useState(false)
+  const [dismissedOffline, setDismissedOffline] = useState(false)
 
   useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null
@@ -32,11 +33,13 @@ export function OfflineIndicator() {
       wentOffline = true
       if (hideTimer) clearTimeout(hideTimer)
       setShowBackOnline(false)
+      setDismissedOffline(false)
     }
 
     const onOnline = () => {
       if (!wentOffline) return
       wentOffline = false
+      setDismissedOffline(false)
       setShowBackOnline(true)
       hideTimer = setTimeout(() => setShowBackOnline(false), 2600)
     }
@@ -51,25 +54,39 @@ export function OfflineIndicator() {
   }, [])
 
   if (online && !showBackOnline) return null
+  if (!online && dismissedOffline) return null
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold shadow-lg transition-all ${
-        online ? 'bg-[#029E76] text-white' : 'bg-[#DB7532] text-white'
+      className={`relative z-40 flex w-full items-center justify-center px-3 pb-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-[11px] font-semibold leading-none tracking-[0.02em] text-white transition-colors ${
+        online ? 'bg-[#029E76]' : 'bg-[#DB7532]'
       }`}
     >
-      {online ? (
-        <>
-          <Wifi className="h-3.5 w-3.5 shrink-0" />
-          <span className="whitespace-nowrap">Back online</span>
-        </>
-      ) : (
-        <>
-          <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          <span className="whitespace-nowrap">Offline mode — all tools work</span>
-        </>
+      <div className="flex min-w-0 items-center gap-1.5">
+        {online ? (
+          <>
+            <Wifi className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Back online</span>
+          </>
+        ) : (
+          <>
+            <WifiOff className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Offline mode — all tools work</span>
+          </>
+        )}
+      </div>
+
+      {!online && (
+        <button
+          type="button"
+          onClick={() => setDismissedOffline(true)}
+          aria-label="Dismiss offline banner"
+          className="absolute right-2.5 inline-flex h-5 w-5 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/20 hover:text-white"
+        >
+          <X className="h-3 w-3" />
+        </button>
       )}
     </div>
   )
